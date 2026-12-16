@@ -68,6 +68,14 @@ td:first-child,th:first-child{text-align:left;padding-left:14px;width:32%}
 td:last-child,th:last-child{padding-right:14px}
 tr[data-symbol]{cursor:pointer}
 tr[data-symbol]:hover{background:#192430}
+.chart-row>td:first-child{width:auto;padding:10px 12px;background:#101720;letter-spacing:0}
+.chart-head,.chart-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.chart-head{justify-content:space-between}
+.chart-actions button{min-height:32px;padding:0 6px;color:var(--teal)}
+.chart-actions button[aria-pressed=true]{background:#14312e;color:var(--teal)}
+.chart-switch{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.chart-row svg{display:block;width:100%;max-width:620px;height:auto;margin-top:5px}
+.chart-stat{margin:4px 0;color:var(--muted);font-size:11px}
 .sym{font:650 13px/1.35 var(--mono);display:inline-flex;align-items:center;gap:5px;letter-spacing:0;min-height:40px}
 .pill{display:inline-block;font:600 10px/1.5 var(--mono);padding:1px 5px;border-radius:5px;color:#bdcaff;background:#27314d;white-space:nowrap}
 .pill.warn{color:var(--amber);background:#392e25}
@@ -141,12 +149,11 @@ input[type=search]{min-width:100px}.metric{padding:11px 13px}
 <script>
 'use strict';
 const $=s=>document.querySelector(s);
-function ready(){window.Telegram?.WebApp?.ready()}
-if(window.Telegram?.WebApp) ready();
-else if(/tgWebApp/.test(location.href)||window.TelegramWebviewProxy){
-  const script=document.createElement('script');
-  script.src='https://telegram.org/js/telegram-web-app.js';
-  script.onload=ready; document.head.append(script);
+function ready(){
+  const app=window.Telegram?.WebApp;
+  app?.ready();
+  app?.BackButton?.onClick(closeChart);
+  syncBackButton();
 }
 const tabs=[
  ['themes','Macro & Themes','M3 19V9m6 10V4m6 15v-6m6 6V7'],
@@ -168,6 +175,7 @@ const ink=(n,t)=>'<span class="'+tone(n)+'">'+t+'</span>';
 const date=d=>d?new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}):'—';
 const hashBoard=()=>location.hash.slice(1).split(/[?&]/)[0]==='prop'?'prop16':'themes';
 let data,active=hashBoard(),selected='';
+let openChart=null,zHistory,zHistRequest;
 const state={parked:false,earnings:false,theme:'',search:''};
 const sorting={};
 const priceColumns=[['vRS','vrs','number'],['RS %','rs_pct','number']];
@@ -213,7 +221,88 @@ function table(rows,renderRow,cls=''){
 const pill=s=>{const n=data.confluence[s]?.length||0;return n>1?'<span class="pill">'+n+'x</span>':''};
 function tr(row,cells,note=''){
   const s=esc(row.symbol);
-  return '<tr data-symbol="'+s+'"><td><button class="sym" aria-label="Details for '+s+'">'+s+pill(row.symbol)+'</button>'+(note?'<span class="symbol-note">'+esc(note)+'</span>':'')+'</td>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+  return '<tr data-symbol="'+s+'"><td><button class="sym" aria-expanded="false" aria-label="History for '+s+'">'+s+pill(row.symbol)+'</button>'+(note?'<span class="symbol-note">'+esc(note)+'</span>':'')+'</td>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+}
+function loadZHist(){
+  const asOf=data.trade_date;
+  zHistRequest??=fetch('./z_hist.json?v='+encodeURIComponent(asOf))
+    .then(res=>res.ok?res.json():null)
+    .then(history=>history?.as_of===asOf?history.tickers:null)
+    .catch(()=>null);
+  return zHistRequest;
+}
+function syncBackButton(){
+  const back=window.Telegram?.WebApp?.BackButton;
+  if(openChart)back?.show();
+  else back?.hide();
+}
+function closeChart(){
+  openChart=null;
+  $('.chart-row')?.remove();
+  $('.sym[aria-expanded=true]')?.setAttribute('aria-expanded','false');
+  syncBackButton();
+}
+function chartSvg(rows,valueIndex,bars,label){
+  const values=rows.map(row=>row[valueIndex]).filter(valid);
+  const guides=valueIndex===1?[-2,0,2]:[0];
+  const low=Math.min(...guides,...values),high=Math.max(...guides,...values);
+  const pad=(high-low)*.08||.01;
+  const y=v=>(10+(high+pad-v)*88/(high-low+2*pad)).toFixed(2);
+  const step=368/rows.length,x=i=>(42+(i+.5)*step).toFixed(2);
+  const grid=guides.map(v=>'<line x1="42" x2="410" y1="'+y(v)+'" y2="'+y(v)+'" stroke="#66778a" stroke-dasharray="3 4"/>'+
+    '<text x="36" y="'+y(v)+'" text-anchor="end" dominant-baseline="middle">'+(valueIndex===1?signed(v,1):'0%')+'</text>').join('');
+  let line='';
+  let previous=false;
+  const zero=Number(y(0));
+  const marks=rows.map((row,i)=>{
+    const value=row[valueIndex];
+    if(!valid(value)){previous=false;return ''}
+    const cx=x(i),cy=y(value);
+    if(bars){
+      const width=Math.min(12,step*.68);
+      return '<rect x="'+(Number(cx)-width/2)+'" y="'+Math.min(Number(cy),zero-.5)+'" width="'+width+
+        '" height="'+Math.max(1,Math.abs(Number(cy)-zero))+'" fill="'+(row[2]>=0?'var(--teal)':'var(--red)')+'"/>';
+    }
+    line+=(previous?' L':' M')+cx+' '+cy;
+    previous=true;
+    return '<circle cx="'+cx+'" cy="'+cy+'" r="2.8" fill="#b7c8ff"/>';
+  }).join('');
+  return '<svg viewBox="0 0 420 118" role="img" aria-label="'+esc(label)+' history"><g fill="#a2b3c5" font-size="10">'+grid+
+    '<text x="42" y="115">'+esc(rows[0][0])+'</text><text x="410" y="115" text-anchor="end">'+esc(rows.at(-1)[0])+'</text></g>'+
+    '<path d="'+line+'" fill="none" stroke="#a9bfff" stroke-width="1.7"/>'+marks+'</svg>';
+}
+function drawChart(anchor){
+  $('.chart-row')?.remove();
+  $('.sym[aria-expanded=true]')?.setAttribute('aria-expanded','false');
+  if(openChart?.tab!==active)return;
+  const {sym,mode}=openChart;
+  const row=anchor??[...document.querySelectorAll('tr[data-symbol]')].find(el=>el.dataset.symbol===sym);
+  if(!row){closeChart();return}
+  const history=Object.hasOwn(zHistory??{},sym)?zHistory[sym]:{};
+  const svr=history.svr??[],skew=history.skew??[];
+  const bars=mode==='svr';
+  const skewZ=skew.some(r=>valid(r[1]));
+  const valueIndex=bars||skewZ?1:2;
+  const rows=bars?svr:skew;
+  const warmup=skew.filter(r=>valid(r[2])).length;
+  const label=bars?'SVR Z':skewZ?'Skew Z':warmup?'RR30 (Warmup '+Math.min(warmup,25)+'/25d)':'Skew Z';
+  const available=rows.some(r=>valid(r[valueIndex]));
+  const toggle=svr.length&&(skewZ||warmup)?'<span class="chart-switch">'+
+    [['svr','SVR'],['skew','Skew']].map(([id,name])=>'<button data-chart-mode="'+id+'" aria-pressed="'+(mode===id)+'">'+name+'</button>').join('')+'</span>':'';
+  let stat='';
+  if(bars&&available){
+    const last=rows.at(-1),peak=rows.reduce((a,b)=>a[1]>=b[1]?a:b);
+    stat='Last '+signed(last[1])+'σ ('+signed(last[2])+'%) · Peak '+signed(peak[1])+'σ ('+esc(peak[0])+')';
+  }
+  row.querySelector('.sym').setAttribute('aria-expanded','true');
+  row.insertAdjacentHTML('afterend','<tr class="chart-row"><td colspan="'+row.cells.length+'"><div class="chart-head">'+
+    '<strong>'+esc(sym)+' · '+label+'</strong><div class="chart-actions">'+toggle+
+    '<button data-chart-action="copy">Copy</button><button data-chart-action="info">Info</button>'+
+    '<button data-chart-action="close" aria-label="Close chart">×</button></div></div>'+
+    (available?chartSvg(rows,valueIndex,bars,label):'<p class="chart-stat" role="status">'+
+      (zHistory===undefined?'Loading history…':'History unavailable')+'</p>')+
+    (stat?'<p class="chart-stat">'+stat+'</p>':'')+'</td></tr>');
+  syncBackButton();
 }
 const count=n=>'<span class="count">'+n.toLocaleString('en-US')+'</span>';
 const metric=(label,value,detail)=>'<div class="metric"><div class="eyebrow">'+label+'</div><strong>'+value+'</strong><small>'+detail+'</small></div>';
@@ -268,7 +357,7 @@ function results(){
     const warmup=data.skew_warmup;
     html='<div class="banner"><strong>Warmup '+warmup.median_sessions+'/'+warmup.target_sessions+'d · '+warmup.building+' still building</strong>Median valid sessions among symbols below the history target. Z needs 25 valid sessions.</div>';
   }
-  if(!rows.length){el.innerHTML=html+'<p class="empty">No matching tickers</p>';return}
+  if(!rows.length){el.innerHTML=html+'<p class="empty">No matching tickers</p>';closeChart();return}
   let content='';
   if(active==='spaghetti'){
     const groups=new Map();
@@ -286,6 +375,7 @@ function results(){
     content=table(rows,r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),esc(positions(r)||'—')]),'prop');
   }
   el.innerHTML=html+'<div class="panel">'+content+'</div>';
+  drawChart();
 }
 function render(){
   $('nav').innerHTML=tabs.map(([id,label,path])=>'<button data-tab="'+id+'" aria-current="'+(active===id)+'"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="'+path+'"/></svg>'+label+'</button>').join('');
@@ -311,13 +401,34 @@ function openSymbol(symbol){
   }).join('');
   $('#drawer').showModal();
 }
-$('#copy').onclick=async()=>{
-  try{await navigator.clipboard.writeText(selected);$('#copy').textContent='Copied '+selected}
-  catch{const range=document.createRange();range.selectNodeContents($('#ticker'));getSelection().removeAllRanges();getSelection().addRange(range);$('#copy').textContent=document.execCommand('copy')?'Copied '+selected:'Select ticker to copy'}
-};
+async function copySymbol(symbol,button){
+  let copied=true;
+  try{await navigator.clipboard.writeText(symbol)}
+  catch{
+    const input=document.createElement('textarea');
+    input.value=symbol;
+    input.style.cssText='position:fixed;opacity:0';
+    (button.closest('dialog')??document.body).append(input);
+    input.select();
+    try{copied=document.execCommand('copy')}
+    catch{copied=false}
+    finally{input.remove();button.focus({preventScroll:true})}
+  }
+  button.textContent=copied?'Copied '+symbol:'Copy failed';
+}
+$('#copy').onclick=e=>copySymbol(selected,e.currentTarget);
 $('#close').onclick=()=>$('#drawer').close();
 $('#drawer').onclick=e=>{if(e.target===$('#drawer')&&e.clientY<$('#drawer').getBoundingClientRect().top)$('#drawer').close()};
 $('main').onclick=e=>{
+  const action=e.target.closest('[data-chart-action],[data-chart-mode]');
+  if(action&&openChart){
+    const anchor=action.closest('.chart-row').previousElementSibling;
+    if(action.dataset.chartMode){openChart.mode=action.dataset.chartMode;drawChart(anchor)}
+    else if(action.dataset.chartAction==='close'){closeChart();anchor.querySelector('.sym').focus({preventScroll:true})}
+    else if(action.dataset.chartAction==='info')openSymbol(openChart.sym);
+    else copySymbol(openChart.sym,action);
+    return;
+  }
   const header=e.target.closest('button[data-sort]');
   if(header){
     const column=Number(header.dataset.sort),sort=sorting[active];
@@ -325,16 +436,38 @@ $('main').onclick=e=>{
     const index=[...document.querySelectorAll(selector)].indexOf(header);
     const direction=sort?.column===column?-sort.direction:columns[active][column][2]==='number'?-1:1;
     sorting[active]={column,direction};
-    if(active==='themes')$('main').innerHTML=overview();
+    if(active==='themes'){$('main').innerHTML=overview();drawChart()}
     else results();
     document.querySelectorAll(selector)[index]?.focus({preventScroll:true});
     return;
   }
   const row=e.target.closest('[data-symbol]');
-  if(row)openSymbol(row.dataset.symbol);
+  if(!row)return;
+  const sym=row.dataset.symbol;
+  if(openChart?.tab===active&&openChart.sym===sym){closeChart();return}
+  openChart={tab:active,sym,mode:active==='skew'?'skew':'svr'};
+  drawChart(row);
+  if(zHistory===undefined&&!zHistRequest)loadZHist().then(history=>{
+    zHistory=history;
+    if(openChart)drawChart($('.chart-row')?.previousElementSibling);
+  });
 };
-$('nav').onclick=e=>{const tab=e.target.closest('[data-tab]');if(!tab||active===tab.dataset.tab)return;active=tab.dataset.tab;state.search='';render();scrollTo(0,0)};
-window.addEventListener('hashchange',()=>{if(data){active=hashBoard();state.search='';render()}});
+function switchTab(tab){
+  if(!data||active===tab)return;
+  closeChart();
+  active=tab;
+  state.search='';
+  render();
+  scrollTo(0,0);
+}
+$('nav').onclick=e=>{const tab=e.target.closest('[data-tab]');if(tab)switchTab(tab.dataset.tab)};
+window.addEventListener('hashchange',()=>switchTab(hashBoard()));
+if(window.Telegram?.WebApp)ready();
+else if(/tgWebApp/.test(location.href)||window.TelegramWebviewProxy){
+  const script=document.createElement('script');
+  script.src='https://telegram.org/js/telegram-web-app.js';
+  script.onload=ready; document.head.append(script);
+}
 async function load(){
   try{
     const response=await fetch('./latest.json',{cache:'no-store'});
