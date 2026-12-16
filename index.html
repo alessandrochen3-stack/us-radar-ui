@@ -101,6 +101,9 @@ input:checked{background:#247e6b}
 input:checked:before{transform:translateX(13px)}
 .banner{font-size:13px;background:#172636;border:1px solid #263d53;color:#c6dcf6;padding:11px 13px;border-radius:11px;margin:10px 0}
 .banner strong{display:block;margin-bottom:3px}
+.metadata-pills{display:flex;flex-wrap:wrap;gap:3px;max-width:100%;margin:2px 0 5px}
+.metadata-pills .pill{white-space:nowrap;font-size:9px;letter-spacing:0;padding:1px 4px}
+#detail>.metadata-pills{margin:7px 0 3px}
 .symbol-note{display:block;font:10px var(--mono);color:var(--amber);margin:-8px 0 6px}
 .prop td:last-child,.prop th:last-child{width:34%;font-size:11px;overflow-wrap:anywhere;letter-spacing:0;line-height:1.6}
 .prop td:first-child,.prop th:first-child{width:26%}
@@ -219,9 +222,15 @@ function table(rows,renderRow,cls=''){
   return '<table class="'+cls+'"><thead><tr>'+heads+'</tr></thead><tbody>'+sortedRows(rows).map(renderRow).join('')+'</tbody></table>';
 }
 const pill=s=>{const n=data.confluence[s]?.length||0;return n>1?'<span class="pill">'+n+'x</span>':''};
-function tr(row,cells,note=''){
+const skewWarmupTarget=25;
+const metadataFlags=new Set(['IPO','ADS','M&A']);
+const metadataPills=flags=>{
+  const pills=(flags??[]).filter(flag=>metadataFlags.has(flag));
+  return pills.length?'<span class="metadata-pills">'+pills.map(flag=>'<span class="pill">'+esc(flag)+'</span>').join('')+'</span>':'';
+};
+function tr(row,cells,note='',metadata=''){
   const s=esc(row.symbol);
-  return '<tr data-symbol="'+s+'"><td><button class="sym" aria-expanded="false" aria-label="History for '+s+'">'+s+pill(row.symbol)+'</button>'+(note?'<span class="symbol-note">'+esc(note)+'</span>':'')+'</td>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+  return '<tr data-symbol="'+s+'"><td><button class="sym" aria-expanded="false" aria-label="History for '+s+'">'+s+pill(row.symbol)+'</button>'+metadata+(note?'<span class="symbol-note">'+esc(note)+'</span>':'')+'</td>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
 }
 function loadZHist(){
   const asOf=data.trade_date;
@@ -284,10 +293,11 @@ function drawChart(anchor){
   const skewZ=skew.some(r=>valid(r[1]));
   const valueIndex=bars||skewZ?1:2;
   const rows=bars?svr:skew;
-  const warmup=skew.filter(r=>valid(r[2])).length;
-  const label=bars?'SVR Z':skewZ?'Skew Z':warmup?'RR30 (Warmup '+Math.min(warmup,25)+'/25d)':'Skew Z';
+  const hasRR=skew.some(r=>valid(r[2]));
+  const warmup=history.skew_warmup_days??data.skew.find(r=>r.symbol===sym)?.warmup_days??0;
+  const label=bars?'SVR Z':skewZ?'Skew Z':hasRR?'RR30 (Warmup '+Math.min(warmup,skewWarmupTarget)+'/'+skewWarmupTarget+'d)':'Skew Z';
   const available=rows.some(r=>valid(r[valueIndex]));
-  const toggle=svr.length&&(skewZ||warmup)?'<span class="chart-switch">'+
+  const toggle=svr.length&&(skewZ||hasRR)?'<span class="chart-switch">'+
     [['svr','SVR'],['skew','Skew']].map(([id,name])=>'<button data-chart-mode="'+id+'" aria-pressed="'+(mode===id)+'">'+name+'</button>').join('')+'</span>':'';
   let stat='';
   if(bars&&available){
@@ -329,7 +339,7 @@ function overview(){
     '<section class="panel"><div class="title"><div><h2>Theme leaders</h2><small>Volatility-adjusted vs SPY</small></div>'+count(data.themes.length)+'</div>'+
     table(data.themes,r=>tr(r,[meter(r.vrs),ink(r.rs_pct,pct(r.rs_pct)),ink(r.ret_1d,pct(r.ret_1d))]),'theme')+'</section></div>';
 }
-const descriptions={spaghetti:'Grouped by primary theme · Relative to SPY',skew:'25Δ call minus put · Earnings adjusted',svr:'FINRA consolidated short volume · |Z| ≥ 2',catalysts:'Drift from the first reaction close · D+1 to D+10',prop16:'Relative to QQQ · HYNX uses the prior US close'};
+const descriptions={spaghetti:'Grouped by primary theme · Relative to SPY',skew:'25Δ call minus put · Earnings adjusted',svr:'FINRA consolidated short volume · |Z| ≥ 2',catalysts:'Drift from the first reaction close · D+1 to D+10',prop16:'Relative to QQQ · US regular session'};
 function toolbar(){
   const isStocks=active==='spaghetti',isSkew=active==='skew';
   const themeOptions=[...new Set(data.spaghetti.map(r=>r.theme))].sort();
@@ -355,7 +365,7 @@ function results(){
   let html='';
   if(active==='skew'&&data.skew_warmup?.median_sessions!=null){
     const warmup=data.skew_warmup;
-    html='<div class="banner"><strong>Warmup '+warmup.median_sessions+'/'+warmup.target_sessions+'d · '+warmup.building+' still building</strong>Median valid sessions among symbols below the history target. Z needs 25 valid sessions.</div>';
+    html='<div class="banner"><strong>Warmup '+Math.min(warmup.median_sessions,skewWarmupTarget)+'/'+skewWarmupTarget+'d · '+warmup.building+' still building</strong>Median valid sessions among symbols below the history target. Z needs 25 valid sessions.</div>';
   }
   if(!rows.length){el.innerHTML=html+'<p class="empty">No matching tickers</p>';closeChart();return}
   let content='';
@@ -363,10 +373,10 @@ function results(){
     const groups=new Map();
     for(const r of rows){if(!groups.has(r.theme))groups.set(r.theme,[]);groups.get(r.theme).push(r)}
     for(const [theme,list] of groups){
-      content+='<div class="group">'+esc(theme)+'<span>'+list.length+' stocks</span></div>'+table(list,r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),vol(r.rvol),ink(r.ret_1d,pct(r.ret_1d))],r.parked?'Parked':r.flags.join(' ')));
+      content+='<div class="group">'+esc(theme)+'<span>'+list.length+' stocks</span></div>'+table(list,r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),vol(r.rvol),ink(r.ret_1d,pct(r.ret_1d))],r.parked?'Parked':(r.flags??[]).filter(flag=>!metadataFlags.has(flag)).join(' '),metadataPills(r.flags)));
     }
   } else if(active==='skew'){
-    content=table(rows,r=>tr(r,[ink(r.skew_z,signed(r.skew_z)),r.warmup_days<30?r.warmup_days+'/30d':r.warmup_days+'d',r.earnings_flag?'<span class="pill warn">'+esc(r.earnings_flag)+'</span>':'—']));
+    content=table(rows,r=>tr(r,[ink(r.skew_z,signed(r.skew_z)),r.warmup_days<skewWarmupTarget?r.warmup_days+'/'+skewWarmupTarget+'d':r.warmup_days+'d',r.earnings_flag?'<span class="pill warn">'+esc(r.earnings_flag)+'</span>':'—']));
   } else if(active==='svr'){
     content=table(rows,r=>tr(r,[ink(r.svr_z,signed(r.svr_z)),ink(r.ret_1d,pct(r.ret_1d))]));
   } else if(active==='catalysts'){
@@ -392,7 +402,8 @@ function openSymbol(symbol){
   $('#copy').textContent='Copy ticker';
   const hits=data.confluence[symbol]||[];
   const boards=[...new Set([...hits,active])];
-  $('#detail').innerHTML='<p class="small">'+hits.length+' active board'+(hits.length===1?'':'s')+'</p>'+boards.map(id=>{
+  const flags=data.spaghetti.find(r=>r.symbol===symbol)?.flags;
+  $('#detail').innerHTML='<p class="small">'+hits.length+' active board'+(hits.length===1?'':'s')+'</p>'+metadataPills(flags)+boards.map(id=>{
     const rows=(id==='prop16'?data.prop16.rows:data[id]).filter(r=>r.symbol===symbol);
     return rows.map(r=>{
       const detail=id==='catalysts'?r.kind+' D+'+r.age+' · '+pct(r.drift_pct):id==='skew'?signed(r.skew_z)+'z · '+r.warmup_days+'d':id==='svr'?signed(r.svr_z)+'z · '+pct(r.ret_1d):[r.theme,signed(r.vrs)+' vRS',vol(r.rvol),r.parked?'Parked':''].filter(Boolean).join(' · ');
