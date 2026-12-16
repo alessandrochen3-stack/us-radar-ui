@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1016">
+<meta name="referrer" content="no-referrer">
+<title>US Scanner · Market radar</title>
+<style>
+:root{color-scheme:dark;--base:#0b1016;--panel:#121a23;--line:#25303b;--muted:#99a9b9;--ink:#f3f6fb;--teal:#57dfbc;--red:#ff8b89;--amber:#f2c079;--blue:#b7c8ff;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--base);padding:env(safe-area-inset-top) 0 calc(32px + env(safe-area-inset-bottom))}
+button,input,select{font:inherit;color:inherit}
+button,select{cursor:pointer}
+button{border:0;background:none;padding:0}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+button:active{opacity:.74}
+h1,h2,h3,p{margin:0}
+h1{font-size:20px;letter-spacing:-.7px;font-weight:720}
+h2{font-size:20px;letter-spacing:-.5px}
+h3{font-size:15px}
+small,.small{color:var(--muted);font-size:12px}
+svg{display:block}
+header,nav,main,footer{max-width:1080px;margin:auto;padding-inline:16px}
+header,.flex,.toolbar,.brand,.datum,.drawerline{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{height:74px}
+.brand{gap:9px}
+.logo{width:32px;height:32px;color:var(--teal)}
+.eyebrow,th,.group{font:600 10.5px/1.4 var(--mono);letter-spacing:1.15px;text-transform:uppercase;color:var(--muted)}
+#stamp{text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
+#stamp strong{display:block;font-weight:600}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding-block:6px;position:sticky;top:0;background:var(--base);z-index:3}
+nav button{line-height:1.2;display:flex;align-items:center;gap:6px;justify-content:center;min-height:40px;padding:5px 2px;color:var(--muted);font-size:12px;font-weight:590;border-radius:8px;white-space:nowrap}
+nav svg{width:15px;height:15px}
+nav button[aria-current=true]{color:var(--teal);background:#14312e;box-shadow:inset 0 0 0 1px #27534c}
+main{padding-top:14px}
+.panel,dialog{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.panel+.panel{margin-top:14px}
+.inset{padding:17px}
+.gate{background:linear-gradient(125deg,#19232f,#121a23 72%)}
+.gate h2{font-size:25px;letter-spacing:-.9px;line-height:1.35;margin-top:3px}
+.gate .flex{align-items:flex-start}
+.mode{color:var(--ink)}
+.down{color:var(--red)}
+.up{color:var(--teal)}
+.muted{color:var(--muted)}
+.note{color:var(--amber);font-size:12px}
+.gate .anchor{font-size:13px;text-align:right}
+.anchor span{display:block;margin-bottom:4px}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border-top:1px solid var(--line)}
+.metric{padding:13px 16px;background:var(--panel)}
+.metric strong{display:block;font:600 20px/1.45 var(--mono);letter-spacing:-.9px;margin:2px 0}
+.term{border-top:1px solid var(--line);padding:14px 16px;display:grid;grid-template-columns:94px 1fr;align-items:center;gap:12px}
+.term .curve{color:var(--blue);font:600 19px/1.4 var(--mono)}
+.term svg{width:100%;height:auto;max-height:105px}
+.terms{display:flex;justify-content:space-between;font:11px var(--mono);color:var(--muted)}
+.title{padding:16px 15px 13px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.title h2{font-size:17px}
+.title small{display:block;margin-top:3px}
+.count{font:12px var(--mono);color:var(--muted);border:1px solid #334050;border-radius:7px;padding:3px 7px;white-space:nowrap}
+table{width:100%;border-spacing:0;border-collapse:collapse;table-layout:fixed;text-align:right}
+th,td{padding:0 9px;border-top:1px solid var(--line)}
+th{height:32px;background:#101720;font-size:10px;letter-spacing:.55px}
+td{height:46px;font:13px var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.35px}
+td:first-child,th:first-child{text-align:left;padding-left:14px;width:32%}
+td:last-child,th:last-child{padding-right:14px}
+tr[data-symbol]{cursor:pointer}
+tr[data-symbol]:hover{background:#192430}
+.sym{font:650 13px/1.35 var(--mono);display:inline-flex;align-items:center;gap:5px;letter-spacing:0;min-height:40px}
+.pill{display:inline-block;font:600 10px/1.5 var(--mono);padding:1px 5px;border-radius:5px;color:#bdcaff;background:#27314d;white-space:nowrap}
+.pill.warn{color:var(--amber);background:#392e25}
+.pill.parked{background:#28333f;color:#c3cdd8}
+.theme td:first-child,.theme th:first-child{width:21%}
+.theme td:nth-child(2),.theme th:nth-child(2){width:34%}
+.meter{display:flex;align-items:center;gap:7px}
+.meter>span{display:block;flex:1;height:6px;background:#23313e;position:relative;border-radius:3px}
+.meter>span:before{content:"";position:absolute;left:50%;height:10px;width:1px;top:-2px;background:#586775}
+.meter i{display:block;position:absolute;top:0;height:100%;border-radius:2px;background:currentColor}
+.meter b{font-weight:500;min-width:42px}
+.group{background:#1b2632;padding:9px 14px;letter-spacing:.8px;color:#cbd6e2;border-top:1px solid var(--line);display:flex;justify-content:space-between}
+.group span{color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0}
+.toolbar{flex-wrap:wrap;margin:12px 0 15px;gap:9px}
+input[type=search],select{background:var(--panel);border:1px solid #30404e;border-radius:9px;min-width:0;height:40px;padding:0 10px;font-size:14px}
+input[type=search]{flex:1;width:118px}
+input::placeholder{color:var(--muted)}
+select{max-width:135px}
+label{display:flex;align-items:center;gap:6px;font-size:12px;min-height:38px;cursor:pointer}
+input[type=checkbox]{appearance:none;position:relative;margin:0;width:32px;height:19px;border-radius:16px;background:#394757}
+input[type=checkbox]:before{content:"";position:absolute;top:3px;left:3px;width:13px;height:13px;background:white;border-radius:50%}
+input:checked{background:#247e6b}
+input:checked:before{transform:translateX(13px)}
+.banner{font-size:13px;background:#172636;border:1px solid #263d53;color:#c6dcf6;padding:11px 13px;border-radius:11px;margin:10px 0}
+.banner strong{display:block;margin-bottom:3px}
+.symbol-note{display:block;font:10px var(--mono);color:var(--amber);margin:-8px 0 6px}
+.prop td:last-child,.prop th:last-child{width:34%;font-size:11px;overflow-wrap:anywhere;letter-spacing:0;line-height:1.6}
+.prop td:first-child,.prop th:first-child{width:26%}
+.empty{padding:28px 16px;text-align:center;color:var(--muted)}
+footer{color:var(--muted);font:11px/1.6 var(--mono);padding-top:22px}
+dialog{position:fixed;inset:auto 0 0;width:min(100%,480px);max-width:100%;max-height:85dvh;margin:0 auto;padding:20px 20px calc(22px + env(safe-area-inset-bottom));border-radius:20px 20px 0 0;color:var(--ink);overflow:auto}
+dialog::backdrop{background:#03070cbd;backdrop-filter:blur(4px)}
+#close{background:#202b38;border-radius:50%;height:36px;width:36px;font-size:20px}
+#copy,.retry{background:var(--teal);color:#08231d;padding:12px 18px;font-size:14px;font-weight:700;border-radius:10px;margin-top:14px}
+#copy{width:100%}
+.drawerline{padding:13px 0;border-bottom:1px solid var(--line);font-size:14px}
+.drawerline small{font-family:var(--mono);text-align:right}
+#ticker{font-family:var(--mono);font-size:26px}
+@media(min-width:730px){
+header{height:84px}nav{grid-template-columns:repeat(6,1fr);gap:7px}nav button{font-size:14px;min-height:44px}
+main{padding-top:20px}.overview{display:grid;grid-template-columns: .85fr 1.3fr;gap:18px;align-items:start}
+.overview>.panel+.panel{margin-top:0}.gate{position:sticky;top:76px}
+td{height:49px;font-size:14px}.sym{font-size:14px}td:first-child,th:first-child{width:26%}
+.metric{padding:17px}.inset{padding:20px}.title{padding:18px}
+input[type=search]{max-width:280px}.toolbar{justify-content:flex-start}
+dialog{inset:0;margin:auto;border-radius:18px}
+}
+@media(max-width:410px){
+header,nav,main,footer{padding-inline:10px}td,th{padding-inline:4px;font-size:12px}th{font-size:9px}
+td:first-child,th:first-child{padding-left:10px;width:28%}
+td:last-child,th:last-child{padding-right:10px}
+.sym{font-size:12px;gap:3px}.meter{gap:4px}.meter b{min-width:38px}.pill{padding:1px 4px}
+nav button{font-size:11px;gap:4px}.brand{gap:6px}.gate h2{font-size:22px}
+input[type=search]{min-width:100px}.metric{padding:11px 13px}
+}
+@media(max-width:355px){nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.theme td:nth-child(2),.theme th:nth-child(2){width:25%}.gate h2{font-size:19px}.prop td:last-child{font-size:10px}.sym{font-size:11px}td{font-size:11px}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><svg class="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="16" cy="16" r="14"/><circle cx="16" cy="16" r="8" opacity=".55"/><path d="M16 16L26 6M2 16h4m20 0h4M16 2v4m0 20v4"/><circle cx="16" cy="16" r="2" fill="currentColor"/><circle cx="10" cy="21" r="1.7" fill="currentColor"/></svg><h1>US Scanner</h1></div>
+<div id="stamp"></div>
+</header>
+<nav aria-label="Boards"></nav>
+<main><p class="empty" role="status">Loading market snapshot…</p></main>
+<footer></footer>
+<dialog id="drawer" aria-labelledby="ticker">
+<div class="flex"><h2 id="ticker"></h2><button id="close" aria-label="Close">×</button></div>
+<div id="detail"></div><button id="copy">Copy ticker</button>
+</dialog>
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+function ready(){window.Telegram?.WebApp?.ready()}
+if(window.Telegram?.WebApp) ready();
+else if(/tgWebApp/.test(location.href)||window.TelegramWebviewProxy){
+  const script=document.createElement('script');
+  script.src='https://telegram.org/js/telegram-web-app.js';
+  script.onload=ready; document.head.append(script);
+}
+const tabs=[
+ ['themes','Macro & Themes','M3 19V9m6 10V4m6 15v-6m6 6V7'],
+ ['spaghetti','Spaghetti','M2 17l6-9 7 6 7-10M2 6l6 8 7-4 7 9'],
+ ['skew','Skew','M2 4q6 19 20 9M3 21h18'],
+ ['svr','Dark Pool','M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5'],
+ ['catalysts','Catalysts','M14 2L4 14h7l-1 8 10-12h-7z'],
+ ['prop16','PROP 16','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z']
+];
+const names=Object.fromEntries(tabs.map(([id,label])=>[id,label]));
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const valid=Number.isFinite;
+const num=(n,k=2)=>valid(n)?n.toFixed(k):'—';
+const signed=(n,k=2)=>valid(n)?(n>0?'+':'')+n.toFixed(k):'—';
+const pct=(n,k=1)=>valid(n)?signed(n*100,k)+'%':'—';
+const vol=n=>valid(n)?num(n,1)+'x':'—';
+const tone=n=>!valid(n)||!n?'':n>0?'up':'down';
+const ink=(n,t)=>'<span class="'+tone(n)+'">'+t+'</span>';
+const date=d=>d?new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}):'—';
+const hashBoard=()=>location.hash.slice(1).split(/[?&]/)[0]==='prop'?'prop16':'themes';
+let data,active=hashBoard(),selected='';
+const state={parked:false,earnings:false,theme:'',search:''};
+const table=(heads,rows,cls='')=>'<table class="'+cls+'"><thead><tr>'+heads.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table>';
+const pill=s=>{const n=data.confluence[s]?.length||0;return n>1?'<span class="pill">'+n+'x</span>':''};
+function tr(row,cells,note=''){
+  const s=esc(row.symbol);
+  return '<tr data-symbol="'+s+'"><td><button class="sym" aria-label="Details for '+s+'">'+s+pill(row.symbol)+'</button>'+(note?'<span class="symbol-note">'+esc(note)+'</span>':'')+'</td>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+}
+const count=n=>'<span class="count">'+n.toLocaleString('en-US')+'</span>';
+const metric=(label,value,detail)=>'<div class="metric"><div class="eyebrow">'+label+'</div><strong>'+value+'</strong><small>'+detail+'</small></div>';
+function curve(m){
+  const values=[m.vix9d,m.vix,m.vix3m],labels=['9D','1M','3M'];
+  if(!values.every(valid))return '<small>Curve unavailable</small>';
+  const min=Math.min(...values),range=Math.max(...values)-min;
+  const points=values.map((v,i)=>[26+i*83,range?48-26*(v-min)/range:35]);
+  return '<svg viewBox="0 0 218 75" role="img" aria-label="VIX term structure">'+
+    '<path d="M26 22H192 M26 48H192" stroke="#30414f" stroke-dasharray="3 4"/>'+
+    '<polyline fill="none" stroke="#a9bfff" stroke-width="2" points="'+points.map(p=>p.join(',')).join(' ')+'"/>'+
+    points.map(([x,y],i)=>'<circle cx="'+x+'" cy="'+y+'" r="3" fill="#b7c8ff"/><g text-anchor="middle" font-family="monospace" font-size="11"><text x="'+x+'" y="'+(y-8)+'" fill="#eff3ff">'+num(values[i])+'</text><text x="'+x+'" y="70" fill="#a2b3c5">'+labels[i]+'</text></g>').join('')+'</svg>';
+}
+function overview(){
+  const m=data.macro,max=Math.max(.01,...data.themes.map(r=>Math.abs(r.vrs||0)));
+  const meter=n=>'<div class="meter"><span><i class="'+tone(n)+'" style="width:'+Math.abs(n||0)*50/max+'%;'+(n<0?'right':'left')+':50%"></i></span><b class="'+tone(n)+'">'+signed(n)+'</b></div>';
+  return '<div class="overview"><section class="panel gate"><div class="inset"><div class="flex"><div><p class="eyebrow">Macro gate</p><h2 class="'+(/ DN$/.test(m.mode)?'down':/ UP$/.test(m.mode)?'up':'mode')+'">'+esc(m.mode)+'</h2></div><div class="anchor"><span class="eyebrow">SPY anchor</span>'+date(m.anchor)+'</div></div>'+
+    (m.stale?'<p class="note">Stale macro · '+date(m.as_of)+'</p>':'')+
+    '</div><div class="term"><div><div class="eyebrow">VIX curve</div><div class="curve">'+esc(m.curve||'—')+'</div></div>'+curve(m)+'</div><div class="metrics">'+
+    metric('HY OAS',num(m.hy_oas)+'%',signed(m.hy_delta5_bp,0)+' bp · 5d')+
+    metric('HYG / IEI',signed(m.hyg_iei_z60)+'z','60 sessions')+
+    metric('COR1M',num(m.cor1m),signed(m.cor_z)+'z')+
+    metric('B50 breadth',valid(m.b50)?num(100*m.b50,1)+'%':'—','Above 50-day MA')+'</div></section>'+
+    '<section class="panel"><div class="title"><div><h2>Theme leaders</h2><small>Volatility-adjusted vs SPY</small></div>'+count(data.themes.length)+'</div>'+
+    table(['ETF','vRS','RS %','1D %'],data.themes.map(r=>tr(r,[meter(r.vrs),ink(r.rs_pct,pct(r.rs_pct)),ink(r.ret_1d,pct(r.ret_1d))])).join(''),'theme')+'</section></div>';
+}
+const descriptions={spaghetti:'Grouped by primary theme · Relative to SPY',skew:'25Δ call minus put · Earnings adjusted',svr:'FINRA consolidated short volume · |Z| ≥ 2',catalysts:'Drift from the first reaction close · D+1 to D+10',prop16:'Relative to QQQ · HYNX uses the prior US close'};
+function toolbar(){
+  const isStocks=active==='spaghetti',isSkew=active==='skew';
+  const themeOptions=[...new Set(data.spaghetti.map(r=>r.theme))].sort();
+  const select=isStocks?'<select id="theme" aria-label="Theme"><option value="">All themes</option>'+themeOptions.map(t=>'<option '+(state.theme===t?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select>':'';
+  const toggle=isStocks||isSkew?'<label><input id="toggle" type="checkbox" '+(state[isStocks?'parked':'earnings']?'checked':'')+'>'+(isStocks?'Parked':'Include E0d–E5d')+'</label>':'';
+  return '<div class="toolbar"><input id="search" type="search" placeholder="Find ticker" aria-label="Find ticker" autocomplete="off" value="'+esc(state.search)+'">'+select+toggle+'</div>';
+}
+function boardRows(){
+  const rows=active==='prop16'?data.prop16.rows:data[active];
+  return rows.filter(r=>r.symbol.includes(state.search.toUpperCase().trim()) &&
+    (active!=='spaghetti'||((state.parked||!r.parked)&&(!state.theme||state.theme===r.theme))) &&
+    (active!=='skew'||state.earnings||!r.earnings_flag));
+}
+function propHeader(){
+  const h=data.prop16.header;
+  return '<div class="panel inset"><div class="flex"><b>'+esc(h.run)+' · '+esc(h.mode)+'</b><small>'+date(h.session)+'</small></div><p class="small">Anchor '+date(h.anchor)+' · '+(h.manual?'Manual':'Auto')+'</p>'+
+    '<p class="small">VIX '+esc(h.curve)+' · HY '+signed(h.hy_delta5_bp,0)+'bp'+(h.credit_shock?'!':'')+' · COR '+signed(h.cor_z,1)+'z</p>'+(h.partial?'<p class="note">Partial coverage</p>':'')+'</div>';
+}
+function results(){
+  const rows=boardRows();
+  $('#count').innerHTML=count(rows.length);
+  const el=$('#results');
+  let html='';
+  if(active==='skew'){
+    const warming=rows.filter(r=>r.warmup_days<30);
+    const n=warming.length?Math.min(...warming.map(r=>r.warmup_days)):30;
+    html='<div class="banner"><strong>Warmup '+n+'/30d · '+warming.length+' still building</strong>Shortest history shown. Z needs 25 valid sessions. Each row shows its own count.</div>';
+  }
+  if(!rows.length){el.innerHTML=html+'<p class="empty">No matching tickers</p>';return}
+  let content='';
+  if(active==='spaghetti'){
+    const groups=new Map();
+    for(const r of rows){if(!groups.has(r.theme))groups.set(r.theme,[]);groups.get(r.theme).push(r)}
+    for(const [theme,list] of groups){
+      content+='<div class="group">'+esc(theme)+'<span>'+list.length+' stocks</span></div>'+table(['Symbol','vRS','RS %','RVOL','1D %'],list.map(r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),vol(r.rvol),ink(r.ret_1d,pct(r.ret_1d))],r.parked?'Parked':r.flags.join(' '))).join(''));
+    }
+  } else if(active==='skew'){
+    content=table(['Symbol','Skew Z','History','Event'],rows.map(r=>tr(r,[ink(r.skew_z,signed(r.skew_z)),r.warmup_days<30?r.warmup_days+'/30d':r.warmup_days+'d',r.earnings_flag?'<span class="pill warn">'+esc(r.earnings_flag)+'</span>':'—'])).join(''));
+  } else if(active==='svr'){
+    content=table(['Symbol','SVR Z · 60d','1D %'],rows.map(r=>tr(r,[ink(r.svr_z,signed(r.svr_z)),ink(r.ret_1d,pct(r.ret_1d))])).join(''));
+  } else if(active==='catalysts'){
+    content=table(['Symbol','Event','Age','Drift'],rows.map(r=>tr(r,[esc(r.kind),'D+'+r.age,ink(r.drift_pct,pct(r.drift_pct))])).join(''));
+  } else {
+    content=table(['Symbol','vRS','RS %','POS'],rows.map(r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),esc([...r.flags,...(r.rvol>=1.5?[vol(r.rvol)]:[])].join(' ')||'—')])).join(''),'prop');
+  }
+  el.innerHTML=html+'<div class="panel">'+content+'</div>';
+}
+function render(){
+  $('nav').innerHTML=tabs.map(([id,label,path])=>'<button data-tab="'+id+'" aria-current="'+(active===id)+'"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="'+path+'"/></svg>'+label+'</button>').join('');
+  if(active==='themes'){$('main').innerHTML=overview();return}
+  $('main').innerHTML='<div class="flex"><h2>'+names[active]+'</h2><span id="count"></span></div><p class="small">'+descriptions[active]+'</p>'+(active==='prop16'?'<div style="margin-top:14px">'+propHeader()+'</div>':'')+toolbar()+'<section id="results"></section>';
+  $('#search').oninput=e=>{state.search=e.target.value;results()};
+  if($('#theme'))$('#theme').onchange=e=>{state.theme=e.target.value;results()};
+  if($('#toggle'))$('#toggle').onchange=e=>{state[active==='spaghetti'?'parked':'earnings']=e.target.checked;results()};
+  results();
+}
+function openSymbol(symbol){
+  selected=symbol;
+  $('#ticker').textContent=symbol;
+  $('#copy').textContent='Copy ticker';
+  const hits=data.confluence[symbol]||[];
+  const boards=[...new Set([...hits,active])];
+  $('#detail').innerHTML='<p class="small">'+hits.length+' active board'+(hits.length===1?'':'s')+'</p>'+boards.map(id=>{
+    const rows=(id==='prop16'?data.prop16.rows:data[id]).filter(r=>r.symbol===symbol);
+    return rows.map(r=>{
+      const detail=id==='catalysts'?r.kind+' D+'+r.age+' · '+pct(r.drift_pct):id==='skew'?signed(r.skew_z)+'z · '+r.warmup_days+'d':id==='svr'?signed(r.svr_z)+'z · '+pct(r.ret_1d):[r.theme,signed(r.vrs)+' vRS',vol(r.rvol),r.parked?'Parked':''].filter(Boolean).join(' · ');
+      return '<div class="drawerline"><b>'+esc(names[id])+'</b><small>'+esc(detail)+'</small></div>';
+    }).join('');
+  }).join('');
+  $('#drawer').showModal();
+}
+$('#copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(selected);$('#copy').textContent='Copied '+selected}
+  catch{const range=document.createRange();range.selectNodeContents($('#ticker'));getSelection().removeAllRanges();getSelection().addRange(range);$('#copy').textContent=document.execCommand('copy')?'Copied '+selected:'Select ticker to copy'}
+};
+$('#close').onclick=()=>$('#drawer').close();
+$('#drawer').onclick=e=>{if(e.target===$('#drawer')&&e.clientY<$('#drawer').getBoundingClientRect().top)$('#drawer').close()};
+$('main').onclick=e=>{const row=e.target.closest('[data-symbol]');if(row)openSymbol(row.dataset.symbol)};
+$('nav').onclick=e=>{const tab=e.target.closest('[data-tab]');if(!tab||active===tab.dataset.tab)return;active=tab.dataset.tab;state.search='';render();scrollTo(0,0)};
+window.addEventListener('hashchange',()=>{if(data){active=hashBoard();state.search='';render()}});
+async function load(){
+  try{
+    const response=await fetch('./latest.json',{cache:'no-store'});
+    if(!response.ok)throw Error('snapshot unavailable');
+    data=await response.json();
+    $('#stamp').innerHTML='<strong>'+date(data.trade_date)+'</strong><small>US close</small>';
+    $('footer').textContent='Snapshot · '+new Date(data.generated_at).toLocaleString()+' · '+data.trade_date+' session';
+    render();
+  }catch{
+    $('main').innerHTML='<div class="empty"><h3>Snapshot unavailable</h3><button class="retry">Try again</button></div>';
+    $('.retry').onclick=load;
+  }
+}
+load();
+</script>
+</body>
+</html>
