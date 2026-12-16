@@ -61,6 +61,8 @@ main{padding-top:14px}
 table{width:100%;border-spacing:0;border-collapse:collapse;table-layout:fixed;text-align:right}
 th,td{padding:0 9px;border-top:1px solid var(--line)}
 th{height:32px;background:#101720;font-size:10px;letter-spacing:.55px}
+th button{font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;cursor:pointer;min-height:32px}
+th[aria-sort]{color:var(--teal)}
 td{height:46px;font:13px var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.35px}
 td:first-child,th:first-child{text-align:left;padding-left:14px;width:32%}
 td:last-child,th:last-child{padding-right:14px}
@@ -167,7 +169,47 @@ const date=d=>d?new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeri
 const hashBoard=()=>location.hash.slice(1).split(/[?&]/)[0]==='prop'?'prop16':'themes';
 let data,active=hashBoard(),selected='';
 const state={parked:false,earnings:false,theme:'',search:''};
-const table=(heads,rows,cls='')=>'<table class="'+cls+'"><thead><tr>'+heads.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table>';
+const sorting={};
+const priceColumns=[['vRS','vrs','number'],['RS %','rs_pct','number']];
+const dayChange=['1D %','ret_1d','number'];
+const symbolColumn=['Symbol','symbol','text'];
+const positions=r=>[...r.flags,...(r.rvol>=1.5?[vol(r.rvol)]:[])].join(' ');
+const columns={
+  themes:[['ETF','symbol','text'],...priceColumns,dayChange],
+  spaghetti:[symbolColumn,...priceColumns,['RVOL','rvol','number'],dayChange],
+  skew:[symbolColumn,['Skew Z','skew_z','number'],['History','warmup_days','number'],['Event','earnings_flag','day']],
+  svr:[symbolColumn,['SVR Z · 60d','svr_z','number'],dayChange],
+  catalysts:[symbolColumn,['Event','kind','text'],['Age','age','day'],['Drift','drift_pct','number']],
+  prop16:[symbolColumn,...priceColumns,['POS',positions,'text']]
+};
+function sortValue(row,key,kind){
+  const value=typeof key==='function'?key(row):row[key];
+  if(value==null||!String(value).trim()||/^(—|nan)$/i.test(String(value).trim()))return null;
+  if(kind==='text')return String(value);
+  const number=Number(String(value).trim().replace(/^D\+|^E|[%xd]$/gi,'').replace('−','-'));
+  return Number.isFinite(number)?number:null;
+}
+function sortedRows(rows){
+  const sort=sorting[active];
+  if(!sort)return rows;
+  const [,key,kind]=columns[active][sort.column];
+  return [...rows].sort((a,b)=>{
+    const x=sortValue(a,key,kind),y=sortValue(b,key,kind);
+    if(x===null)return y===null?0:1;
+    if(y===null)return -1;
+    return sort.direction*(kind==='text'?x.localeCompare(y):x-y);
+  });
+}
+function table(rows,renderRow,cls=''){
+  const sort=sorting[active];
+  const heads=columns[active].map(([label],i)=>{
+    const direction=sort?.column===i?sort.direction:0;
+    const indicator=direction?' <span aria-hidden="true">'+(direction===1?'▲':'▼')+'</span>':'';
+    return '<th scope="col"'+(direction?' aria-sort="'+(direction===1?'ascending':'descending')+'"':'')+
+      '><button type="button" data-sort="'+i+'">'+label+indicator+'</button></th>';
+  }).join('');
+  return '<table class="'+cls+'"><thead><tr>'+heads+'</tr></thead><tbody>'+sortedRows(rows).map(renderRow).join('')+'</tbody></table>';
+}
 const pill=s=>{const n=data.confluence[s]?.length||0;return n>1?'<span class="pill">'+n+'x</span>':''};
 function tr(row,cells,note=''){
   const s=esc(row.symbol);
@@ -196,7 +238,7 @@ function overview(){
     metric('COR1M',num(m.cor1m),signed(m.cor_z)+'z')+
     metric('B50 breadth',valid(m.b50)?num(100*m.b50,1)+'%':'—','Above 50-day MA')+'</div></section>'+
     '<section class="panel"><div class="title"><div><h2>Theme leaders</h2><small>Volatility-adjusted vs SPY</small></div>'+count(data.themes.length)+'</div>'+
-    table(['ETF','vRS','RS %','1D %'],data.themes.map(r=>tr(r,[meter(r.vrs),ink(r.rs_pct,pct(r.rs_pct)),ink(r.ret_1d,pct(r.ret_1d))])).join(''),'theme')+'</section></div>';
+    table(data.themes,r=>tr(r,[meter(r.vrs),ink(r.rs_pct,pct(r.rs_pct)),ink(r.ret_1d,pct(r.ret_1d))]),'theme')+'</section></div>';
 }
 const descriptions={spaghetti:'Grouped by primary theme · Relative to SPY',skew:'25Δ call minus put · Earnings adjusted',svr:'FINRA consolidated short volume · |Z| ≥ 2',catalysts:'Drift from the first reaction close · D+1 to D+10',prop16:'Relative to QQQ · HYNX uses the prior US close'};
 function toolbar(){
@@ -222,10 +264,9 @@ function results(){
   $('#count').innerHTML=count(rows.length);
   const el=$('#results');
   let html='';
-  if(active==='skew'){
-    const warming=rows.filter(r=>r.warmup_days<30);
-    const n=warming.length?Math.min(...warming.map(r=>r.warmup_days)):30;
-    html='<div class="banner"><strong>Warmup '+n+'/30d · '+warming.length+' still building</strong>Shortest history shown. Z needs 25 valid sessions. Each row shows its own count.</div>';
+  if(active==='skew'&&data.skew_warmup?.median_sessions!=null){
+    const warmup=data.skew_warmup;
+    html='<div class="banner"><strong>Warmup '+warmup.median_sessions+'/'+warmup.target_sessions+'d · '+warmup.building+' still building</strong>Median valid sessions among symbols below the history target. Z needs 25 valid sessions.</div>';
   }
   if(!rows.length){el.innerHTML=html+'<p class="empty">No matching tickers</p>';return}
   let content='';
@@ -233,16 +274,16 @@ function results(){
     const groups=new Map();
     for(const r of rows){if(!groups.has(r.theme))groups.set(r.theme,[]);groups.get(r.theme).push(r)}
     for(const [theme,list] of groups){
-      content+='<div class="group">'+esc(theme)+'<span>'+list.length+' stocks</span></div>'+table(['Symbol','vRS','RS %','RVOL','1D %'],list.map(r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),vol(r.rvol),ink(r.ret_1d,pct(r.ret_1d))],r.parked?'Parked':r.flags.join(' '))).join(''));
+      content+='<div class="group">'+esc(theme)+'<span>'+list.length+' stocks</span></div>'+table(list,r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),vol(r.rvol),ink(r.ret_1d,pct(r.ret_1d))],r.parked?'Parked':r.flags.join(' ')));
     }
   } else if(active==='skew'){
-    content=table(['Symbol','Skew Z','History','Event'],rows.map(r=>tr(r,[ink(r.skew_z,signed(r.skew_z)),r.warmup_days<30?r.warmup_days+'/30d':r.warmup_days+'d',r.earnings_flag?'<span class="pill warn">'+esc(r.earnings_flag)+'</span>':'—'])).join(''));
+    content=table(rows,r=>tr(r,[ink(r.skew_z,signed(r.skew_z)),r.warmup_days<30?r.warmup_days+'/30d':r.warmup_days+'d',r.earnings_flag?'<span class="pill warn">'+esc(r.earnings_flag)+'</span>':'—']));
   } else if(active==='svr'){
-    content=table(['Symbol','SVR Z · 60d','1D %'],rows.map(r=>tr(r,[ink(r.svr_z,signed(r.svr_z)),ink(r.ret_1d,pct(r.ret_1d))])).join(''));
+    content=table(rows,r=>tr(r,[ink(r.svr_z,signed(r.svr_z)),ink(r.ret_1d,pct(r.ret_1d))]));
   } else if(active==='catalysts'){
-    content=table(['Symbol','Event','Age','Drift'],rows.map(r=>tr(r,[esc(r.kind),'D+'+r.age,ink(r.drift_pct,pct(r.drift_pct))])).join(''));
+    content=table(rows,r=>tr(r,[esc(r.kind),'D+'+r.age,ink(r.drift_pct,pct(r.drift_pct))]));
   } else {
-    content=table(['Symbol','vRS','RS %','POS'],rows.map(r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),esc([...r.flags,...(r.rvol>=1.5?[vol(r.rvol)]:[])].join(' ')||'—')])).join(''),'prop');
+    content=table(rows,r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),esc(positions(r)||'—')]),'prop');
   }
   el.innerHTML=html+'<div class="panel">'+content+'</div>';
 }
@@ -276,7 +317,22 @@ $('#copy').onclick=async()=>{
 };
 $('#close').onclick=()=>$('#drawer').close();
 $('#drawer').onclick=e=>{if(e.target===$('#drawer')&&e.clientY<$('#drawer').getBoundingClientRect().top)$('#drawer').close()};
-$('main').onclick=e=>{const row=e.target.closest('[data-symbol]');if(row)openSymbol(row.dataset.symbol)};
+$('main').onclick=e=>{
+  const header=e.target.closest('button[data-sort]');
+  if(header){
+    const column=Number(header.dataset.sort),sort=sorting[active];
+    const selector='button[data-sort="'+column+'"]';
+    const index=[...document.querySelectorAll(selector)].indexOf(header);
+    const direction=sort?.column===column?-sort.direction:columns[active][column][2]==='number'?-1:1;
+    sorting[active]={column,direction};
+    if(active==='themes')$('main').innerHTML=overview();
+    else results();
+    document.querySelectorAll(selector)[index]?.focus({preventScroll:true});
+    return;
+  }
+  const row=e.target.closest('[data-symbol]');
+  if(row)openSymbol(row.dataset.symbol);
+};
 $('nav').onclick=e=>{const tab=e.target.closest('[data-tab]');if(!tab||active===tab.dataset.tab)return;active=tab.dataset.tab;state.search='';render();scrollTo(0,0)};
 window.addEventListener('hashchange',()=>{if(data){active=hashBoard();state.search='';render()}});
 async function load(){
