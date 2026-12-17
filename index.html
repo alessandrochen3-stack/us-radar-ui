@@ -88,6 +88,13 @@ tr[data-symbol]:hover{background:#192430}
 .meter i{display:block;position:absolute;top:0;height:100%;border-radius:2px;background:currentColor}
 .meter b{font-weight:500;min-width:42px}
 .group{background:#1b2632;padding:9px 14px;letter-spacing:.8px;color:#cbd6e2;border-top:1px solid var(--line);display:flex;justify-content:space-between}
+.group{flex-wrap:wrap;gap:4px 12px;overflow-wrap:anywhere}
+.stock-views{display:flex;flex-wrap:wrap;gap:5px;width:100%}
+.stock-views button{padding:7px 9px;border:1px solid var(--line);border-radius:16px;font-size:12px}
+.stock-views button[aria-pressed=true]{background:#14312e;color:var(--teal)}
+tr.svr-warning{background:#302425}
+.warn-note{display:table;margin:0 0 4px;line-height:1.2}
+.spaghetti th:first-child,.spaghetti td:first-child{width:24%}
 .group span{color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0}
 .toolbar{flex-wrap:wrap;margin:12px 0 15px;gap:9px}
 input[type=search],select{background:var(--panel);border:1px solid #30404e;border-radius:9px;min-width:0;height:40px;padding:0 10px;font-size:14px}
@@ -134,7 +141,13 @@ td:last-child,th:last-child{padding-right:10px}
 nav button{font-size:11px;gap:4px}.brand{gap:6px}.gate h2{font-size:22px}
 input[type=search]{min-width:100px}.metric{padding:11px 13px}
 }
-@media(max-width:355px){nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.theme td:nth-child(2),.theme th:nth-child(2){width:25%}.gate h2{font-size:19px}.prop td:last-child{font-size:10px}.sym{font-size:11px}td{font-size:11px}}
+@media(max-width:355px){
+.spaghetti td,.spaghetti th{padding-inline:3px;letter-spacing:-.3px}
+.spaghetti th:first-child,.spaghetti td:first-child{padding-left:6px}
+.spaghetti .sym{gap:2px}
+.spaghetti .pill{padding-inline:2px;font-size:9px}
+.theme td,.theme th{padding-inline:3px}
+nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.theme td:nth-child(2),.theme th:nth-child(2){width:25%}.gate h2{font-size:19px}.prop td:last-child{font-size:10px}.sym{font-size:11px}td{font-size:11px}}
 </style>
 </head>
 <body>
@@ -179,15 +192,16 @@ const date=d=>d?new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeri
 const hashBoard=()=>location.hash.slice(1).split(/[?&]/)[0]==='prop'?'prop16':'themes';
 let data,active=hashBoard(),selected='';
 let openChart=null,zHistory,zHistRequest;
-const state={parked:false,earnings:false,theme:'',search:''};
+const state={parked:false,earnings:false,theme:'',search:'',stockView:'group'};
+const breadth=n=>valid(n)?num(n,0)+'%':'—';
 const sorting={};
 const priceColumns=[['vRS','vrs','number'],['RS %','rs_pct','number']];
 const dayChange=['1D %','ret_1d','number'];
 const symbolColumn=['Symbol','symbol','text'];
 const positions=r=>[...r.flags,...(r.rvol>=1.5?[vol(r.rvol)]:[])].join(' ');
 const columns={
-  themes:[['ETF','symbol','text'],...priceColumns,dayChange],
-  spaghetti:[symbolColumn,...priceColumns,['RVOL','rvol','number'],dayChange],
+  themes:[['ETF','symbol','text'],...priceColumns,['% >0','breadth_pct','number'],dayChange],
+  spaghetti:[symbolColumn,...priceColumns,['Idio','idio_vrs','number'],['RVOL','rvol','number'],dayChange],
   skew:[symbolColumn,['Skew Z','skew_z','number'],['History','warmup_days','number'],['Event','earnings_flag','day']],
   svr:[symbolColumn,['SVR Z · 60d','svr_z','number'],dayChange],
   catalysts:[symbolColumn,['Event','kind','text'],['Age','age','day'],['Drift','drift_pct','number']],
@@ -230,7 +244,7 @@ const metadataPills=flags=>{
 };
 function tr(row,cells,note='',metadata=''){
   const s=esc(row.symbol);
-  return '<tr data-symbol="'+s+'"><td><button class="sym" aria-expanded="false" aria-label="History for '+s+'">'+s+pill(row.symbol)+'</button>'+metadata+(note?'<span class="symbol-note">'+esc(note)+'</span>':'')+'</td>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+  return '<tr'+(row.svr_warn&&active==='svr'?' class="svr-warning"':'')+' data-symbol="'+s+'"><td><button class="sym" aria-expanded="false" aria-label="History for '+s+'">'+s+pill(row.symbol)+'</button>'+metadata+(note?'<span class="symbol-note">'+esc(note)+'</span>':'')+(row.svr_warn?'<span class="pill warn warn-note">SVR-WARN</span>':'')+'</td>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
 }
 function loadZHist(){
   const asOf=data.trade_date;
@@ -336,21 +350,24 @@ function overview(){
     metric('HYG / IEI',signed(m.hyg_iei_z60)+'z','60 sessions')+
     metric('COR1M',num(m.cor1m),signed(m.cor_z)+'z')+
     metric('B50 breadth',valid(m.b50)?num(100*m.b50,1)+'%':'—','Above 50-day MA')+'</div></section>'+
-    '<section class="panel"><div class="title"><div><h2>Theme leaders</h2><small>Volatility-adjusted vs SPY</small></div>'+count(data.themes.length)+'</div>'+
-    table(data.themes,r=>tr(r,[meter(r.vrs),ink(r.rs_pct,pct(r.rs_pct)),ink(r.ret_1d,pct(r.ret_1d))]),'theme')+'</section></div>';
+    '<section class="panel"><div class="title"><div><h2>Theme leaders</h2><small>vRS vs SPY · % of mapped peers above zero</small></div>'+count(data.themes.length)+'</div>'+
+    table(data.themes,r=>tr(r,[meter(r.vrs),ink(r.rs_pct,pct(r.rs_pct)),breadth(r.breadth_pct),ink(r.ret_1d,pct(r.ret_1d))]),'theme')+'</section></div>';
 }
-const descriptions={spaghetti:'Grouped by primary theme · Relative to SPY',skew:'25Δ call minus put · Earnings adjusted',svr:'FINRA consolidated short volume · |Z| ≥ 2',catalysts:'Drift from the first reaction close · D+1 to D+10',prop16:'Relative to QQQ · US regular session'};
+const descriptions={spaghetti:'Industry peers · Idio is vRS minus the group median',skew:'25Δ call minus put · Earnings adjusted',svr:'FINRA consolidated short volume · SVR-WARN marks Z ≥ +2 on a down day.',catalysts:'Drift from the first reaction close · D+1 to D+10',prop16:'Relative to QQQ · US regular session'};
 function toolbar(){
   const isStocks=active==='spaghetti',isSkew=active==='skew';
   const themeOptions=[...new Set(data.spaghetti.map(r=>r.theme))].sort();
   const select=isStocks?'<select id="theme" aria-label="Theme"><option value="">All themes</option>'+themeOptions.map(t=>'<option '+(state.theme===t?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select>':'';
   const toggle=isStocks||isSkew?'<label><input id="toggle" type="checkbox" '+(state[isStocks?'parked':'earnings']?'checked':'')+'>'+(isStocks?'Parked':'Include E0d–E5d')+'</label>':'';
-  return '<div class="toolbar"><input id="search" type="search" placeholder="Find ticker" aria-label="Find ticker" autocomplete="off" value="'+esc(state.search)+'">'+select+toggle+'</div>';
+  const views=isStocks?'<div class="stock-views" role="group" aria-label="Spaghetti view">'+
+    [['group','By Group'],['flat','Flat All'],['lone','Lone Outliers']].map(([id,label])=>
+      '<button data-stock-view="'+id+'" aria-pressed="'+(state.stockView===id)+'">'+label+'</button>').join('')+'</div>':'';
+  return '<div class="toolbar"><input id="search" type="search" placeholder="Find ticker" aria-label="Find ticker" autocomplete="off" value="'+esc(state.search)+'">'+select+toggle+views+'</div>';
 }
 function boardRows(){
   const rows=active==='prop16'?data.prop16.rows:data[active];
   return rows.filter(r=>r.symbol.includes(state.search.toUpperCase().trim()) &&
-    (active!=='spaghetti'||((state.parked||!r.parked)&&(!state.theme||state.theme===r.theme))) &&
+    (active!=='spaghetti'||((state.stockView!=='lone'||r.lone_outlier)&&(state.parked||!r.parked)&&(!state.theme||state.theme===r.theme))) &&
     (active!=='skew'||state.earnings||!r.earnings_flag));
 }
 function propHeader(){
@@ -370,10 +387,26 @@ function results(){
   if(!rows.length){el.innerHTML=html+'<p class="empty">No matching tickers</p>';closeChart();return}
   let content='';
   if(active==='spaghetti'){
-    const groups=new Map();
-    for(const r of rows){if(!groups.has(r.theme))groups.set(r.theme,[]);groups.get(r.theme).push(r)}
-    for(const [theme,list] of groups){
-      content+='<div class="group">'+esc(theme)+'<span>'+list.length+' stocks</span></div>'+table(list,r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),vol(r.rvol),ink(r.ret_1d,pct(r.ret_1d))],r.parked?'Parked':(r.flags??[]).filter(flag=>!metadataFlags.has(flag)).join(' '),metadataPills(r.flags)));
+    const stockRow=r=>tr(r,[
+      ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),ink(r.idio_vrs,signed(r.idio_vrs)),
+      vol(r.rvol),ink(r.ret_1d,pct(r.ret_1d))
+    ],r.parked?'Parked':(r.flags??[]).filter(flag=>!metadataFlags.has(flag)).join(' '),metadataPills(r.flags));
+    if(state.stockView==='group'){
+      const groups=new Map();
+      for(const row of rows){
+        const industry=row.industry||(data.peer_groups?'Unclassified':row.theme||'Unclassified');
+        if(!groups.has(industry))groups.set(industry,[]);
+        groups.get(industry).push(row);
+      }
+      const summaries=data.peer_groups??[...groups].map(([industry,list])=>({industry,group_count:list.length}));
+      for(const group of summaries){
+        const list=groups.get(group.industry);
+        if(!list)continue;
+        content+='<div class="group">'+esc(group.industry)+'<span>vRS '+signed(group.group_med_vrs)+
+          ' · '+breadth(group.group_breadth_pct)+' >0 · ('+group.group_count+')</span></div>'+table(list,stockRow,'spaghetti');
+      }
+    }else{
+      content=table(rows,stockRow,'spaghetti');
     }
   } else if(active==='skew'){
     content=table(rows,r=>tr(r,[ink(r.skew_z,signed(r.skew_z)),r.warmup_days<skewWarmupTarget?r.warmup_days+'/'+skewWarmupTarget+'d':r.warmup_days+'d',r.earnings_flag?'<span class="pill warn">'+esc(r.earnings_flag)+'</span>':'—']));
@@ -401,12 +434,13 @@ function openSymbol(symbol){
   $('#ticker').textContent=symbol;
   $('#copy').textContent='Copy ticker';
   const hits=data.confluence[symbol]||[];
-  const boards=[...new Set([...hits,active])];
+  const warning=data.svr.some(r=>r.symbol===symbol&&r.svr_warn);
+  const boards=[...new Set([...hits,active,...(warning?['svr']:[])])];
   const flags=data.spaghetti.find(r=>r.symbol===symbol)?.flags;
   $('#detail').innerHTML='<p class="small">'+hits.length+' active board'+(hits.length===1?'':'s')+'</p>'+metadataPills(flags)+boards.map(id=>{
     const rows=(id==='prop16'?data.prop16.rows:data[id]).filter(r=>r.symbol===symbol);
     return rows.map(r=>{
-      const detail=id==='catalysts'?r.kind+' D+'+r.age+' · '+pct(r.drift_pct):id==='skew'?signed(r.skew_z)+'z · '+r.warmup_days+'d':id==='svr'?signed(r.svr_z)+'z · '+pct(r.ret_1d):[r.theme,signed(r.vrs)+' vRS',vol(r.rvol),r.parked?'Parked':''].filter(Boolean).join(' · ');
+      const detail=id==='catalysts'?r.kind+' D+'+r.age+' · '+pct(r.drift_pct):id==='skew'?signed(r.skew_z)+'z · '+r.warmup_days+'d':id==='svr'?signed(r.svr_z)+'z · '+pct(r.ret_1d)+(r.svr_warn?' · SVR-WARN':''):[r.theme,signed(r.vrs)+' vRS',vol(r.rvol),r.parked?'Parked':''].filter(Boolean).join(' · ');
       return '<div class="drawerline"><b>'+esc(names[id])+'</b><small>'+esc(detail)+'</small></div>';
     }).join('');
   }).join('');
@@ -431,6 +465,15 @@ $('#copy').onclick=e=>copySymbol(selected,e.currentTarget);
 $('#close').onclick=()=>$('#drawer').close();
 $('#drawer').onclick=e=>{if(e.target===$('#drawer')&&e.clientY<$('#drawer').getBoundingClientRect().top)$('#drawer').close()};
 $('main').onclick=e=>{
+  const view=e.target.closest('[data-stock-view]');
+  if(view){
+    state.stockView=view.dataset.stockView;
+    for(const button of document.querySelectorAll('[data-stock-view]')){
+      button.setAttribute('aria-pressed',String(button===view));
+    }
+    results();
+    return;
+  }
   const action=e.target.closest('[data-chart-action],[data-chart-mode]');
   if(action&&openChart){
     const anchor=action.closest('.chart-row').previousElementSibling;
@@ -481,7 +524,7 @@ else if(/tgWebApp/.test(location.href)||window.TelegramWebviewProxy){
 }
 async function load(){
   try{
-    const response=await fetch('./latest.json',{cache:'no-store'});
+    const response=await fetch(`./latest.json?t=${Date.now()}`,{cache:'no-store'});
     if(!response.ok)throw Error('snapshot unavailable');
     data=await response.json();
     $('#stamp').innerHTML='<strong>'+date(data.trade_date)+'</strong><small>US close</small>';
