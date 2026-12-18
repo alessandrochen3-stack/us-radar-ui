@@ -304,18 +304,37 @@ function chartSvg(rows,valueIndex,bars,label){
 }
 // Rolling overview
 const windows=[30,60,90];
-let lookback=60,extended,extendedRequest;
+let lookback=60;
+const histBucketCache=new Map();
+const histBucketRequests=new Map();
 try{
   const saved=Number(localStorage.getItem('radar.window'));
   if(windows.includes(saved))lookback=saved;
 }catch{}
-function loadExtended(){
-  if(extendedRequest)return;
-  extendedRequest=fetch('./z_hist_ext.json?t='+encodeURIComponent(data.trade_date||Date.now()),{cache:'no-store'})
+function historyBucket(sym){
+  const b = [...sym].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 8;
+  return b;
+}
+function historyFor(sym){
+  return histBucketCache.get(historyBucket(sym));
+}
+function loadExtended(sym){
+  const b=historyBucket(sym);
+  if(histBucketCache.has(b)||histBucketRequests.has(b))return;
+  const asOf=data.trade_date;
+  const request=fetch(`hist/${b}.json?t=${encodeURIComponent(asOf||Date.now())}`,{cache:"no-store"})
     .then(r=>r.ok?r.json():null).catch(()=>null).then(result=>{
-      extended=Array.isArray(result?.dates)&&result.dates.length>=60?result:null;
-      if(openChart)drawChart($('.chart-row')?.previousElementSibling);
+      histBucketRequests.delete(b);
+      const validBucket=result?.bucket===b&&(!asOf||result.trade_date===asOf)&&
+        Array.isArray(result.dates)&&result.dates.length>=60&&result.tickers;
+      histBucketCache.set(b,validBucket?result:null);
+      if(openChart&&historyBucket(openChart.sym)===b)drawChart($('.chart-row')?.previousElementSibling);
     });
+  histBucketRequests.set(b,request);
+}
+function closeChange(c,i){
+  return (i > 0 && c[i] != null && c[i-1] != null && c[i-1] !== 0)
+    ? ((c[i] - c[i-1]) / c[i-1]) * 100 : null;
 }
 const metrics={sv:'SVR',sk:'Skew',rv:'RVOL'};
 function availableMetrics(source,sym){
@@ -339,12 +358,12 @@ function windowButtons(cached){
     `<button data-window="${w}" aria-pressed="${!cached&&lookback===w}" ${cached&&w>30?'disabled':''}>${w}d</button>`
   ).join('')+'</span>';
 }
-function drawOverview(row,sym,keys){
+function drawOverview(row,sym,keys,extended){
   const key=keys.includes(openChart.metric)?openChart.metric:keys[0];
   const t=extended.tickers[sym],start=extended.dates.length-60;
   const points=extended.dates.slice(start).map((date,j)=>{
     const i=start+j;
-    return {date,c:t.c[i],change:t.pct[i],rv:t.rv[i],...rolling(t[key],i,lookback)};
+    return {date,c:t.c[i],change:closeChange(t.c,i),rv:t.rv[i],...rolling(t[key],i,lookback)};
   });
   const buttons=keys.map(k=>`<button data-metric="${k}" aria-pressed="${k===key}">${metrics[k]}</button>`).join('');
   row.querySelector('.sym').setAttribute('aria-expanded','true');
@@ -436,8 +455,9 @@ function drawChart(anchor){
   const {sym,mode}=openChart;
   const row=anchor??[...document.querySelectorAll('tr[data-symbol]')].find(el=>el.dataset.symbol===sym);
   if(!row){closeChart();return}
+  const extended=historyFor(sym);
   const keys=availableMetrics(extended,sym);
-  if(keys.length)return drawOverview(row,sym,keys);
+  if(keys.length)return drawOverview(row,sym,keys,extended);
   const history=Object.hasOwn(zHistory??{},sym)?zHistory[sym]:{};
   const svr=history.svr??[],skew=history.skew??[];
   const bars=mode==='svr';
@@ -616,7 +636,7 @@ $('main').onclick=e=>{
   if(action&&openChart){
     const anchor=action.closest('.chart-row').previousElementSibling;
     if(action.dataset.window){
-      if(availableMetrics(extended,openChart.sym).length){
+      if(availableMetrics(historyFor(openChart.sym),openChart.sym).length){
         lookback=Number(action.dataset.window);
         try{localStorage.setItem('radar.window',lookback)}catch{}
         drawChart(anchor);
@@ -644,12 +664,12 @@ $('main').onclick=e=>{
   if(!row)return;
   const sym=row.dataset.symbol;
   if(openChart?.tab===active&&openChart.sym===sym){closeChart();return}
-  loadExtended();
+  loadExtended(sym);
   openChart={tab:active,sym,metric:active==='skew'?'sk':'sv',mode:active==='skew'?'skew':'svr'};
   drawChart(row);
   if(zHistory===undefined&&!zHistRequest)loadZHist().then(history=>{
     zHistory=history;
-    if(openChart&&!availableMetrics(extended,openChart.sym).length)drawChart($('.chart-row')?.previousElementSibling);
+    if(openChart&&!availableMetrics(historyFor(openChart.sym),openChart.sym).length)drawChart($('.chart-row')?.previousElementSibling);
   });
 };
 function switchTab(tab){
