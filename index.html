@@ -341,11 +341,11 @@ function availableMetrics(source,sym){
   const t=source?.tickers?.[sym];
   return Object.keys(metrics).filter(k=>Array.isArray(t?.[k])&&t[k].some(valid));
 }
-function rolling(values,i,w){
+function rolling(values,i,w,minFinite=25){
   const raw=values[i],xs=values.slice(Math.max(0,i-w+1),i+1).filter(valid),n=xs.length;
-  const badge=n<25?`${n}/25d warmup`:n<w?`${n}/${w}d`:'';
+  const badge=n<minFinite?`${n}/${minFinite}d warmup`:n<w?`${n}/${w}d`:'';
   const empty={raw,badge,z:null,pct:null,decile:null};
-  if(n<25||!valid(raw))return empty;
+  if(n<minFinite||!valid(raw))return empty;
   const mean=xs.reduce((a,x)=>a+x,0)/n;
   const sd=Math.sqrt(xs.reduce((a,x)=>a+(x-mean)**2,0)/n);
   if(sd<=1e-9)return empty;
@@ -361,57 +361,78 @@ function windowButtons(cached){
 function drawOverview(row,sym,keys,extended){
   const key=keys.includes(openChart.metric)?openChart.metric:keys[0];
   const t=extended.tickers[sym],start=extended.dates.length-60;
+  const minFinite=key==="sk"&&lookback===30?20:25;
   const points=extended.dates.slice(start).map((date,j)=>{
     const i=start+j;
-    return {date,c:t.c[i],change:closeChange(t.c,i),rv:t.rv[i],...rolling(t[key],i,lookback)};
+    return {date,c:t.c[i],change:closeChange(t.c,i),rv:t.rv[i],...rolling(t[key],i,lookback,minFinite)};
   });
+  // Published RR30 history is rounded. Prefer the backend's same-day 60d Z.
+  const latest=points.at(-1);
+  if(key==='sk'&&lookback===60&&latest.date===data.trade_date&&valid(latest.z)){
+    const z=data.skew.find(r=>r.symbol===sym)?.skew_z;
+    if(valid(z))latest.z=z;
+  }
+  const n=key==='sk'?points.filter(p=>valid(p.raw)).length:0;
+  const rawMode=n>0&&n<25&&!points.some(p=>valid(p.z));
   const buttons=keys.map(k=>`<button data-metric="${k}" aria-pressed="${k===key}">${metrics[k]}</button>`).join('');
   row.querySelector('.sym').setAttribute('aria-expanded','true');
   row.insertAdjacentHTML('afterend',`<tr class="chart-row"><td colspan="${row.cells.length}">
-    <div class="chart-head"><strong>${esc(sym)} · Overview</strong>
+    <div class="chart-head"><strong>${esc(sym)} · Overview</strong>${rawMode?`<b class="coverage">BUILDING Z (${n}/25d) · RAW RR30</b>`:''}
     <div class="chart-actions"><button data-chart-action="copy">Copy</button>
     <button data-chart-action="info">Info</button><button data-chart-action="close" aria-label="Close chart">×</button></div></div>
     <div class="chart-head chart-actions"><span class="chart-switch">${buttons}</span>${windowButtons(false)}</div>
-    <div class="radar"><div class="readout"></div>${overviewSvg(points,key)}</div></td></tr>`);
+    <div class="radar"><div class="readout"></div>${overviewSvg(points,key,rawMode)}</div></td></tr>`);
   bindScrub(row.nextElementSibling,points,key);
   syncBackButton();
 }
 const plotX=i=>8+i*340/59;
-function overviewSvg(points,key){
+function overviewSvg(points,key,rawMode){
   const prices=points.map(p=>p.c).filter(valid);
   const low=Math.min(...prices),high=Math.max(...prices);
-  const limit=Math.max(3.5,...points.map(p=>Math.abs(p.z)));
+  const skew=key==='sk',field=rawMode?'raw':'z';
+  const peak=Math.max(...points.map(p=>Math.abs(p[field]??0)));
+  const limit=rawMode?(peak||1):Math.min(skew?4:Infinity,Math.max(3.5,peak));
   const yZ=z=>162-z*61/limit;
   points.forEach(p=>{
     p.priceY=valid(p.c)?(high===low?48:84-72*(p.c-low)/(high-low)):null;
-    p.zY=valid(p.z)?yZ(p.z):null;
+    const value=p[field];
+    p.zY=valid(value)?yZ(Math.max(-limit,Math.min(limit,value))):null;
   });
   function trace(field,color,area=false){
-    let paths='',line='',first;
+    const sparse=skew&&field==='zY';
+    let paths='',line='',first,last=-1,dots='';
     points.forEach((p,i)=>{
       if(!valid(p[field]))return;
       const x=plotX(i),y=p[field];
+      if(sparse){
+        if(last>=0&&i-last>1&&i-last<=6)
+          paths+=`<path d="M${plotX(last)} ${points[last][field]} L${x} ${y}" stroke="${color}" stroke-dasharray="2 3" opacity="0.35" fill="none"/>`;
+        const clipped=!rawMode&&Math.abs(p.z)>4;
+        if(clipped||(!line&&!valid(points[i+1]?.[field])))
+          dots+=`<circle cx="${x}" cy="${y}" r="2.4" fill="${clipped?'none':color}" stroke="${clipped?'#ebb25f':'none'}"/>`;
+        last=i;
+      }
       if(!line)first=x;
       line+=(line?' L':'M')+x+' '+y;
       if(!valid(points[i+1]?.[field])){
         if(area)paths+=`<path d="${line} V90 H${first} Z" fill="#68cfc4" opacity=".09"/>`;
-        paths+=`<path d="${line} l0 0" stroke="${color}" stroke-linecap="round" stroke-width="1.6" fill="none"/>`;
+        paths+=`<path d="${line}${sparse?'':' l0 0'}" stroke="${color}" stroke-linecap="round" stroke-width="1.6" fill="none"/>`;
         line='';
       }
     });
-    return paths;
+    return paths+dots;
   }
-  const guides=[3,2,0,-2,-3].map(z=>{
+  const guides=(rawMode?[0]:[3,2,0,-2,-3]).map(z=>{
     const color=!z?'#7b8ca2':Math.abs(z)===2?'#ebb25f':'#ff737d';
     return `<path d="M8 ${yZ(z)}H348" stroke="${color}" opacity=".55" stroke-dasharray="${z?'4 4':'none'}"/>
       <text x="354" y="${yZ(z)+3}" fill="${color}">${signed(z,1)}</text>`;
   }).join('');
   const warnings=key==='sv'?points.map((p,i)=>p.change<0&&p.z>=2?
     `<circle cx="${plotX(i)}" cy="${p.zY}" r="3" fill="#ff6676"><title>SVR-WARN</title></circle>`:'').join(''):'';
-  return `<svg viewBox="0 0 388 246" role="img" aria-label="Close and ${metrics[key]} Z-score" font-size="11" fill="#98a8bc">
+  return `<svg viewBox="0 0 388 246" role="img" aria-label="Close and ${rawMode?'RAW RR30':metrics[key]+' Z-score'}" font-size="11" fill="#98a8bc">
     ${trace('priceY','#65d6c3',true)}
     <path d="M8 95H380" stroke="#344252"/>
-    <path d="M8 101H348V${yZ(2)}H8Z M8 223H348V${yZ(-2)}H8Z" fill="#ef9d56" opacity=".065"/>
+    ${rawMode?'':`<path d="M8 101H348V${yZ(2)}H8Z M8 223H348V${yZ(-2)}H8Z" fill="#ef9d56" opacity=".065"/>`}
     ${guides}${trace('zY','#afc1ff')}${warnings}
     ${[0,15,30,45,59].map(i=>`<text x="${plotX(i)}" text-anchor="${i?'middle':'start'}" y="241">${esc(points[i].date.slice(5))}</text>`).join('')}
     <g class="cursor"><path d="M0 6V224" stroke="#dceaff" opacity=".55"/>
@@ -420,13 +441,15 @@ function overviewSvg(points,key){
 function bindScrub(root,points,key){
   const hud=root.querySelector('.readout'),svg=root.querySelector('svg'),cursor=svg.querySelector('.cursor');
   const multiple=v=>valid(v)?num(v)+'x':'—';
+  const lastFiniteIdx=key==='sk'?points.findLastIndex(p=>valid(p.zY)):59;
+  const rest=lastFiniteIdx<0?59:lastFiniteIdx;
   let index;
   function show(i){
     if(index===i)return;
     index=i;
     const p=points[i];
     const raw=!valid(p.raw)?'—':key==='sv'?num(p.raw*100,1)+'%':key==='sk'?signed(p.raw,4):multiple(p.raw);
-    hud.innerHTML=`<div><b>${esc(p.date)}</b><b>Close ${num(p.c)} ${ink(p.change,valid(p.change)?signed(p.change)+'%':'—')}</b><b>RVOL ${multiple(p.rv)}</b></div>
+    hud.innerHTML=`<div><b>${esc(p.date)}${i===rest&&rest<59?' · '+(59-rest)+'d lag':''}</b><b>Close ${num(p.c)} ${ink(p.change,valid(p.change)?signed(p.change)+'%':'—')}</b><b>RVOL ${multiple(p.rv)}</b></div>
       <div><b>${key==='sk'?'RR30':metrics[key]} ${raw}</b><b>Z(${lookback}d) ${ink(p.z,signed(p.z))}</b>
       <b>Pct ${valid(p.pct)?p.pct+'% (D'+p.decile+')':'—'}</b>${p.badge?'<b class="coverage">'+p.badge+'</b>':''}</div>`;
     cursor.setAttribute('transform','translate('+plotX(i)+' 0)');
@@ -442,11 +465,11 @@ function bindScrub(root,points,key){
     show(Math.max(0,Math.min(59,Math.round((x-8)*59/340))));
   }
   svg.onpointermove=e=>{if(e.pointerType!=='touch')scrub(e)};
-  svg.onpointerleave=e=>{if(e.pointerType!=='touch')show(59)};
+  svg.onpointerleave=e=>{if(e.pointerType!=='touch')show(rest)};
   for(const type of ['touchstart','touchmove'])svg.addEventListener(type,scrub,{passive:true});
   hud.title="Tap to return to latest";
-  hud.onclick=()=>show(59);
-  show(59);
+  hud.onclick=()=>show(rest);
+  show(rest);
 }
 function drawChart(anchor){
   $('.chart-row')?.remove();
