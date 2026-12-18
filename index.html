@@ -148,6 +148,14 @@ input[type=search]{min-width:100px}.metric{padding:11px 13px}
 .spaghetti .pill{padding-inline:2px;font-size:9px}
 .theme td,.theme th{padding-inline:3px}
 nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.theme td:nth-child(2),.theme th:nth-child(2){width:25%}.gate h2{font-size:19px}.prop td:last-child{font-size:10px}.sym{font-size:11px}td{font-size:11px}}
+/* Rolling overview */
+.chart-actions button:disabled{opacity:.38;cursor:default}
+.radar{max-width:620px;margin-top:8px;container-type:inline-size}
+.radar svg{touch-action:pan-y;cursor:crosshair}
+.readout{font:clamp(9px,2.95cqi,13px)/1.9 var(--mono);font-variant-numeric:tabular-nums}
+.readout div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 4px}
+.readout b{white-space:nowrap;font-weight:500}
+.coverage{color:#edbc76;background:#302921;padding:0 4px;border-radius:5px}
 </style>
 </head>
 <body>
@@ -294,6 +302,133 @@ function chartSvg(rows,valueIndex,bars,label){
     '<text x="42" y="115">'+esc(rows[0][0])+'</text><text x="410" y="115" text-anchor="end">'+esc(rows.at(-1)[0])+'</text></g>'+
     '<path d="'+line+'" fill="none" stroke="#a9bfff" stroke-width="1.7"/>'+marks+'</svg>';
 }
+// Rolling overview
+const windows=[30,60,90];
+let lookback=60,extended,extendedRequest;
+try{
+  const saved=Number(localStorage.getItem('radar.window'));
+  if(windows.includes(saved))lookback=saved;
+}catch{}
+function loadExtended(){
+  if(extendedRequest)return;
+  extendedRequest=fetch('./z_hist_ext.json?t='+encodeURIComponent(data.trade_date||Date.now()),{cache:'no-store'})
+    .then(r=>r.ok?r.json():null).catch(()=>null).then(result=>{
+      extended=Array.isArray(result?.dates)&&result.dates.length>=60?result:null;
+      if(openChart)drawChart($('.chart-row')?.previousElementSibling);
+    });
+}
+const metrics={sv:'SVR',sk:'Skew',rv:'RVOL'};
+function availableMetrics(source,sym){
+  const t=source?.tickers?.[sym];
+  return Object.keys(metrics).filter(k=>Array.isArray(t?.[k])&&t[k].some(valid));
+}
+function rolling(values,i,w){
+  const raw=values[i],xs=values.slice(Math.max(0,i-w+1),i+1).filter(valid),n=xs.length;
+  const badge=n<25?`${n}/25d warmup`:n<w?`${n}/${w}d`:'';
+  const empty={raw,badge,z:null,pct:null,decile:null};
+  if(n<25||!valid(raw))return empty;
+  const mean=xs.reduce((a,x)=>a+x,0)/n;
+  const sd=Math.sqrt(xs.reduce((a,x)=>a+(x-mean)**2,0)/n);
+  if(sd<=1e-9)return empty;
+  const less=xs.filter(x=>x<raw).length,equal=xs.filter(x=>x===raw).length;
+  const pct=Math.round(100*((less+.5*equal)/n));
+  return {raw,badge,z:(raw-mean)/sd,pct,decile:Math.min(10,Math.floor(pct/10)+1)};
+}
+function windowButtons(cached){
+  return '<span class="chart-switch">'+windows.map(w=>
+    `<button data-window="${w}" aria-pressed="${!cached&&lookback===w}" ${cached&&w>30?'disabled':''}>${w}d</button>`
+  ).join('')+'</span>';
+}
+function drawOverview(row,sym,keys){
+  const key=keys.includes(openChart.metric)?openChart.metric:keys[0];
+  const t=extended.tickers[sym],start=extended.dates.length-60;
+  const points=extended.dates.slice(start).map((date,j)=>{
+    const i=start+j;
+    return {date,c:t.c[i],change:t.pct[i],rv:t.rv[i],...rolling(t[key],i,lookback)};
+  });
+  const buttons=keys.map(k=>`<button data-metric="${k}" aria-pressed="${k===key}">${metrics[k]}</button>`).join('');
+  row.querySelector('.sym').setAttribute('aria-expanded','true');
+  row.insertAdjacentHTML('afterend',`<tr class="chart-row"><td colspan="${row.cells.length}">
+    <div class="chart-head"><strong>${esc(sym)} · Overview</strong>
+    <div class="chart-actions"><button data-chart-action="copy">Copy</button>
+    <button data-chart-action="info">Info</button><button data-chart-action="close" aria-label="Close chart">×</button></div></div>
+    <div class="chart-head chart-actions"><span class="chart-switch">${buttons}</span>${windowButtons(false)}</div>
+    <div class="radar"><div class="readout"></div>${overviewSvg(points,key)}</div></td></tr>`);
+  bindScrub(row.nextElementSibling,points,key);
+  syncBackButton();
+}
+const plotX=i=>8+i*340/59;
+function overviewSvg(points,key){
+  const prices=points.map(p=>p.c).filter(valid);
+  const low=Math.min(...prices),high=Math.max(...prices);
+  const limit=Math.max(3.5,...points.map(p=>Math.abs(p.z)));
+  const yZ=z=>162-z*61/limit;
+  points.forEach(p=>{
+    p.priceY=valid(p.c)?(high===low?48:84-72*(p.c-low)/(high-low)):null;
+    p.zY=valid(p.z)?yZ(p.z):null;
+  });
+  function trace(field,color,area=false){
+    let paths='',line='',first;
+    points.forEach((p,i)=>{
+      if(!valid(p[field]))return;
+      const x=plotX(i),y=p[field];
+      if(!line)first=x;
+      line+=(line?' L':'M')+x+' '+y;
+      if(!valid(points[i+1]?.[field])){
+        if(area)paths+=`<path d="${line} V90 H${first} Z" fill="#68cfc4" opacity=".09"/>`;
+        paths+=`<path d="${line} l0 0" stroke="${color}" stroke-linecap="round" stroke-width="1.6" fill="none"/>`;
+        line='';
+      }
+    });
+    return paths;
+  }
+  const guides=[3,2,0,-2,-3].map(z=>{
+    const color=!z?'#7b8ca2':Math.abs(z)===2?'#ebb25f':'#ff737d';
+    return `<path d="M8 ${yZ(z)}H348" stroke="${color}" opacity=".55" stroke-dasharray="${z?'4 4':'none'}"/>
+      <text x="354" y="${yZ(z)+3}" fill="${color}">${signed(z,1)}</text>`;
+  }).join('');
+  const warnings=key==='sv'?points.map((p,i)=>p.change<0&&p.z>=2?
+    `<circle cx="${plotX(i)}" cy="${p.zY}" r="3" fill="#ff6676"><title>SVR-WARN</title></circle>`:'').join(''):'';
+  return `<svg viewBox="0 0 388 246" role="img" aria-label="Close and ${metrics[key]} Z-score" font-size="11" fill="#98a8bc">
+    ${trace('priceY','#65d6c3',true)}
+    <path d="M8 95H380" stroke="#344252"/>
+    <path d="M8 101H348V${yZ(2)}H8Z M8 223H348V${yZ(-2)}H8Z" fill="#ef9d56" opacity=".065"/>
+    ${guides}${trace('zY','#afc1ff')}${warnings}
+    ${[0,15,30,45,59].map(i=>`<text x="${plotX(i)}" text-anchor="${i?'middle':'start'}" y="241">${esc(points[i].date.slice(5))}</text>`).join('')}
+    <g class="cursor"><path d="M0 6V224" stroke="#dceaff" opacity=".55"/>
+    <circle r="3.4" fill="#65d6c3"/><circle r="4" stroke="#fff" fill="none"/></g></svg>`;
+}
+function bindScrub(root,points,key){
+  const hud=root.querySelector('.readout'),svg=root.querySelector('svg'),cursor=svg.querySelector('.cursor');
+  const multiple=v=>valid(v)?num(v)+'x':'—';
+  let index;
+  function show(i){
+    if(index===i)return;
+    index=i;
+    const p=points[i];
+    const raw=!valid(p.raw)?'—':key==='sv'?num(p.raw*100,1)+'%':key==='sk'?signed(p.raw,4):multiple(p.raw);
+    hud.innerHTML=`<div><b>${esc(p.date)}</b><b>Close ${num(p.c)} ${ink(p.change,valid(p.change)?signed(p.change)+'%':'—')}</b><b>RVOL ${multiple(p.rv)}</b></div>
+      <div><b>${key==='sk'?'RR30':metrics[key]} ${raw}</b><b>Z(${lookback}d) ${ink(p.z,signed(p.z))}</b>
+      <b>Pct ${valid(p.pct)?p.pct+'% (D'+p.decile+')':'—'}</b>${p.badge?'<b class="coverage">'+p.badge+'</b>':''}</div>`;
+    cursor.setAttribute('transform','translate('+plotX(i)+' 0)');
+    [p.priceY,p.zY].forEach((y,j)=>{
+      const marker=cursor.children[j+1];
+      marker.style.display=valid(y)?'':'none';
+      marker.setAttribute('cy',y??0);
+    });
+  }
+  function scrub(e){
+    const box=svg.getBoundingClientRect();
+    const x=((e.touches?.[0]??e).clientX-box.left)*388/box.width;
+    show(Math.max(0,Math.min(59,Math.round((x-8)*59/340))));
+  }
+  svg.onpointermove=e=>{if(e.pointerType!=='touch')scrub(e)};
+  svg.onpointerleave=e=>{if(e.pointerType!=='touch')show(59)};
+  for(const type of ['touchstart','touchmove'])svg.addEventListener(type,scrub,{passive:true});
+  hud.title="Tap to return to latest";
+  hud.onclick=()=>show(59);
+  show(59);
+}
 function drawChart(anchor){
   $('.chart-row')?.remove();
   $('.sym[aria-expanded=true]')?.setAttribute('aria-expanded','false');
@@ -301,6 +436,8 @@ function drawChart(anchor){
   const {sym,mode}=openChart;
   const row=anchor??[...document.querySelectorAll('tr[data-symbol]')].find(el=>el.dataset.symbol===sym);
   if(!row){closeChart();return}
+  const keys=availableMetrics(extended,sym);
+  if(keys.length)return drawOverview(row,sym,keys);
   const history=Object.hasOwn(zHistory??{},sym)?zHistory[sym]:{};
   const svr=history.svr??[],skew=history.skew??[];
   const bars=mode==='svr';
@@ -323,6 +460,7 @@ function drawChart(anchor){
     '<strong>'+esc(sym)+' · '+label+'</strong><div class="chart-actions">'+toggle+
     '<button data-chart-action="copy">Copy</button><button data-chart-action="info">Info</button>'+
     '<button data-chart-action="close" aria-label="Close chart">×</button></div></div>'+
+    '<div class="chart-actions"><small>'+(extended===undefined?'Loading overview…':'cached 20/30d')+'</small>'+windowButtons(true)+'</div>'+
     (available?chartSvg(rows,valueIndex,bars,label):'<p class="chart-stat" role="status">'+
       (zHistory===undefined?'Loading history…':'History unavailable')+'</p>')+
     (stat?'<p class="chart-stat">'+stat+'</p>':'')+'</td></tr>');
@@ -474,10 +612,17 @@ $('main').onclick=e=>{
     results();
     return;
   }
-  const action=e.target.closest('[data-chart-action],[data-chart-mode]');
+  const action=e.target.closest('[data-window],[data-metric],[data-chart-action],[data-chart-mode]');
   if(action&&openChart){
     const anchor=action.closest('.chart-row').previousElementSibling;
-    if(action.dataset.chartMode){openChart.mode=action.dataset.chartMode;drawChart(anchor)}
+    if(action.dataset.window){
+      if(availableMetrics(extended,openChart.sym).length){
+        lookback=Number(action.dataset.window);
+        try{localStorage.setItem('radar.window',lookback)}catch{}
+        drawChart(anchor);
+      }
+    }else if(action.dataset.metric){openChart.metric=action.dataset.metric;drawChart(anchor)}
+    else if(action.dataset.chartMode){openChart.mode=action.dataset.chartMode;drawChart(anchor)}
     else if(action.dataset.chartAction==='close'){closeChart();anchor.querySelector('.sym').focus({preventScroll:true})}
     else if(action.dataset.chartAction==='info')openSymbol(openChart.sym);
     else copySymbol(openChart.sym,action);
@@ -499,11 +644,12 @@ $('main').onclick=e=>{
   if(!row)return;
   const sym=row.dataset.symbol;
   if(openChart?.tab===active&&openChart.sym===sym){closeChart();return}
-  openChart={tab:active,sym,mode:active==='skew'?'skew':'svr'};
+  loadExtended();
+  openChart={tab:active,sym,metric:active==='skew'?'sk':'sv',mode:active==='skew'?'skew':'svr'};
   drawChart(row);
   if(zHistory===undefined&&!zHistRequest)loadZHist().then(history=>{
     zHistory=history;
-    if(openChart)drawChart($('.chart-row')?.previousElementSibling);
+    if(openChart&&!availableMetrics(extended,openChart.sym).length)drawChart($('.chart-row')?.previousElementSibling);
   });
 };
 function switchTab(tab){
