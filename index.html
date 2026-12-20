@@ -156,6 +156,17 @@ nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.t
 .readout div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 4px}
 .readout b{white-space:nowrap;font-weight:500}
 .coverage{color:#edbc76;background:#302921;padding:0 4px;border-radius:5px}
+.prop-switch,.prop-controls,.prop-legend{margin:12px 0}
+.prop-controls{display:flex;flex-wrap:wrap;gap:8px 14px}
+.prop-controls .stock-views{width:auto}
+.prop-plot{height:clamp(265px,42vh,490px);touch-action:pan-y;user-select:none;-webkit-touch-callout:none;cursor:crosshair;background:var(--panel);border-radius:10px}
+.prop-plot text{fill:var(--muted);font:10px var(--mono)}
+.prop-hud{font:12px/1.9 var(--mono);color:var(--muted);min-height:72px}
+.prop-hud strong{color:var(--ink)}
+.prop-hud span{display:inline-block;background:var(--line);border-radius:12px;padding:0 6px}
+.prop-hud .prop-warn{background:#56232e;color:#ffb1b1}
+.prop-legend button{flex:1 0 64px;font:12px var(--mono)}
+.prop-legend button[aria-pressed=true]{border-color:currentColor}
 </style>
 </head>
 <body>
@@ -170,6 +181,7 @@ nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.t
 <div class="flex"><h2 id="ticker"></h2><button id="close" aria-label="Close">×</button></div>
 <div id="detail"></div><button id="copy">Copy ticker</button>
 </dialog>
+<script src="./prop65.js"></script>
 <script>
 'use strict';
 const $=s=>document.querySelector(s);
@@ -609,6 +621,7 @@ function render(){
   if($('#theme'))$('#theme').onchange=e=>{state.theme=e.target.value;results()};
   if($('#toggle'))$('#toggle').onchange=e=>{state[active==='spaghetti'?'parked':'earnings']=e.target.checked;results()};
   results();
+  if(active==="prop16")mountProp($("main"));
 }
 function openSymbol(symbol){
   selected=symbol;
