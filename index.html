@@ -156,28 +156,33 @@ nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.t
 .readout div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 4px}
 .readout b{white-space:nowrap;font-weight:500}
 .coverage{color:#edbc76;background:#302921;padding:0 4px;border-radius:5px}
-.prop-switch,.prop-controls,.prop-legend{margin:12px 0}
-.prop-controls{display:flex;flex-wrap:wrap;gap:8px 14px}
-.prop-controls .stock-views{width:auto}
-.prop-plot{height:clamp(420px,57svh,740px);display:flex;flex-direction:column;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair;background:var(--panel);border-radius:10px}
-.prop-plot canvas{width:100%;min-height:0;flex:7 1 0;touch-action:none}
-.prop-plot canvas:nth-child(2){flex:3 1 0;border-top:1px solid var(--line)}
-.prop-plot canvas:last-child{flex:0 0 30px;cursor:ew-resize}
-.prop-controls{align-items:center;gap:6px}
-.prop-controls small{font:11px var(--mono);color:var(--ink);background:var(--panel);padding:5px;border-radius:6px}
-.prop-legend.stock-views{flex-wrap:wrap}
-@media(max-width:600px){
-.prop-controls .stock-views button{font-size:11px;padding:6px}
-.prop-controls .stock-views{gap:2px}
-.prop-hud.prop-hud{font:11px/1.6 var(--mono);min-height:90px}
-.prop-plot{height:clamp(390px,49svh,560px)}
-}
-.prop-hud{font:12px/1.9 var(--mono);color:var(--muted);min-height:72px}
-.prop-hud strong{color:var(--ink)}
-.prop-hud span{display:inline-block;background:var(--line);border-radius:12px;padding:0 6px}
-.prop-hud .prop-warn{background:#56232e;color:#ffb1b1}
-.prop-legend button{flex:1 0 64px;font:12px var(--mono)}
+.prop-switch{margin:12px 0}
+.prop-toolbar:not(.chart-mode) .prop-controls{display:none}
+.prop-toolbar.chart-mode,.prop-legend{display:flex;align-items:center;gap:6px;padding:5px 6px}
+.prop-controls{display:contents}
+.chart-mode .stock-views,.chart-mode small{display:flex;align-items:center;width:auto;margin:0;gap:0;flex-wrap:nowrap;background:#1c2332;padding:2px;border-radius:8px;white-space:nowrap}
+.chart-mode button,.prop-legend button{font:600 12px system-ui;color:#b6c1d5;min-height:28px;padding:0 8px;border:0;border-radius:6px}
+.chart-mode button[aria-pressed=true]{color:white;background:#295aca}
+.chart-mode .prop-controls div:first-child{order:1}
+.chart-mode .prop-controls div:nth-child(n+3){order:2}
+.chart-mode small{font:11px var(--mono);color:#ebeff8;padding-left:6px}
+.chart-mode small button{font-size:16px}
+.prop-plot{height:max(420px,calc(100svh - 224px));display:flex;flex-direction:column;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair;background:#10141e}
+.prop-plot canvas{width:100%;min-height:0;flex:65 1 0;touch-action:none}
+.prop-plot canvas:nth-child(2){flex:35 1 0;border-top:1px solid #59677e}
+.prop-plot canvas:last-child{flex:0 0 34px;cursor:ew-resize}
+.prop-legend{overflow-x:auto;scrollbar-width:none}
+.prop-legend button{flex:none;background:#1c2332;border:1px solid #2a3244;border-radius:14px}
 .prop-legend button[aria-pressed=true]{border-color:currentColor}
+main:has(.prop-toolbar.chart-mode){max-width:none;padding:0;background:#10141e}
+@media(max-width:800px){
+.prop-toolbar.chart-mode{flex-wrap:wrap;gap:4px;justify-content:space-between}
+.chart-mode .prop-controls:before{content:'';order:1;width:100%;margin-top:-4px}
+.chart-mode button{font-size:11px;padding-inline:5px}
+.chart-mode small{font-size:10px}
+.prop-plot{height:max(390px,calc(100svh - 294px))}
+}
+@media(max-width:375px){.chart-mode button{padding-inline:3px;font-size:10px}.prop-toolbar.chart-mode{gap:2px;padding-inline:2px}}
 </style>
 </head>
 <body>

@@ -28,6 +28,49 @@ const RadarCanvas = (() => {
     }
     return out;
   }
+  const leaders=['#00e676','#26a69a','#4dd0e1','#80cbc4','#a5d6a7'];
+  const laggards=['#ff5252','#ff7043','#ff8a65','#ef9a9a','#ffab91'];
+  const middle='rgba(155, 168, 188, 0.25)', cyan='#91f5ff';
+  function rank(lines){
+    const sorted=lines.filter(l=>Number.isFinite(l.points.at(-1)))
+      .sort((a,b)=>b.points.at(-1)-a.points.at(-1));
+    return sorted.map((line,i)=>{
+      const last=sorted.length-1-i;
+      const color=(i<=last?leaders[i]:laggards[last])||middle;
+      return {...line,color};
+    });
+  }
+  function badges(sorted,capacity,focus){
+    const first=Math.ceil(capacity/2);
+    const list=sorted.filter((_,i)=>i<first||i>=sorted.length-(capacity-first));
+    const active=sorted.find(l=>l.name===focus);
+    if(capacity && active && !list.includes(active))list[first-1]=active;
+    return list;
+  }
+  function ticks(min,max,height){
+    if(!(max>min))return Number.isFinite(min)?[min]:[];
+    const rough=(max-min)/clamp(Math.floor(height/40),1,9);
+    const scale=10**Math.floor(Math.log10(rough));
+    const step=[1,2,2.5,5,10].find(n=>n*scale>=rough)*scale;
+    const out=[];
+    for(let i=Math.ceil(min/step-1e-9);i<=Math.floor(max/step+1e-9);i++)
+      out.push(Number((i*step).toPrecision(10)));
+    return out;
+  }
+  function box(c,x,y,w,h,color,r=5){
+    c.fillStyle=color;
+    c.beginPath();
+    c.roundRect(x,y,w,h,r);
+    c.fill();
+  }
+  function badge(c,text,x,y,width,bg,color){
+    box(c,x,y-9,width,18,bg);
+    c.strokeStyle='#ffffff22';
+    c.stroke();
+    c.textAlign='center';
+    c.fillStyle=color;
+    c.fillText(text,x+width/2,y+.5,width-5);
+  }
   function surface(canvas) {
     const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio||1;
     if(!w||!h)return;
@@ -47,7 +90,7 @@ const RadarCanvas = (() => {
     ctx.lineTo(right,bottom);
     ctx.stroke();
   }
-  function mount(root,{length:n,model,update,format,benchmark,initial=30}) {
+  function mount(root,{length:n,model,update,header,history,benchmark,initial=30}) {
     const [top,lower,rail]=['Performance',benchmark,'Visible range'].map(title=>{
       const canvas=document.createElement('canvas');
       canvas.setAttribute('aria-label',title);
@@ -73,57 +116,81 @@ const RadarCanvas = (() => {
       frame=0;
       const main=surface(top);
       if(!main)return;
-      const {bars,candles,lines}=model(range);
+      const {bars,candles,lines,unit}=model(range);
       const {ctx,w,h}=main;
-      const left=w<600?42:58,right=w-(w<600?58:80);
+      const left=5,right=w-58;
       const pitch=(right-left)/bars.length,x=i=>left+(i+.5)*pitch;
       const values=lines.flatMap(l=>l.points).filter(Number.isFinite);
       const hi=Math.max(0,...values),lo=Math.min(0,...values);
-      const bottom=h-(lower.hidden?26:13);
-      const y=v=>13+(hi-v)/(hi-lo||1)*(bottom-13);
-      const ranked=lines.filter(l=>Number.isFinite(l.points.at(-1)))
-        .sort((a,b)=>b.points.at(-1)-a.points.at(-1));
-      const labels=ranked.slice(0,1+Math.floor((bottom-13)/14));
-      const rows=spread(labels.map(l=>y(l.points.at(-1))),13,bottom);
-      layout={left,right,pitch,lines,y,rows,labels};
+      const bottom=h-(lower.hidden?26:14),start=34;
+      const y=v=>start+(hi-v)/(hi-lo||1)*(bottom-start);
+      const ranked=rank(lines);
       const index=cursor?.i??bars.length-1;
       const focus=locked||hover;
-      const selected=lines.find(l=>l.name===focus)||cursor?.nearest||ranked[0]||lines[0];
-      function sessions(c,height,dates){
+      const selected=lines.find(l=>l.name===focus)||cursor?.nearest||ranked[0];
+      const capacity=Math.min(w<730?10:16,1+Math.floor((bottom-start)/21));
+      const missing=lines.find(l=>l.name===focus&&!Number.isFinite(l.points.at(-1)));
+      const labels=badges(ranked,capacity-Number(!!missing),focus);
+      if(missing)labels.push(missing);
+      const rows=spread(labels.map(l=>l===missing?bottom:y(l.points.at(-1))),start,bottom,21);
+      layout={left,right,pitch,lines,y,rows,labels};
+      function grid(c,base,min,max,project,suffix,dates,live){
         let next=0;
         bars.forEach((b,i)=>{
           if(b.slot!==0)return;
           const px=x(i)-pitch/2;
           c.setLineDash([3,5]);
-          stroke(c,px,0,px,height,'#405062');
+          stroke(c,px,24,px,base,'#354159');
           c.setLineDash([]);
-          if(dates&&px>=next){
-            c.fillStyle='#92a5ba';
-            c.fillText(b.session_date.slice(5),px,height+11);
+          if(dates&&px>=next&&px+40<=right){
+            c.fillStyle='#9daac0';
+            c.fillText(b.session_date.slice(5),px,base+12);
             next=px+43;
           }
         });
+        const labels=[];
+        for(const v of ticks(min,max,base-start)){
+          const py=Math.round(project(v))+.5;
+          if(!v)c.setLineDash([3,3]);
+          stroke(c,left,py,right,py,v?'#232c3d':'#59677e');
+          c.setLineDash([]);
+          if(Math.abs(py-live)<17)continue;
+          const text=suffix?(v>0?'+':'')+v+suffix:'$'+v;
+          labels.push({text,py});
+        }
+        return labels;
+      }
+      function drawTicks(c,labels){
+        c.textAlign='right';
+        for(const {text,py} of labels){
+          const width=Math.min(53,c.measureText(text).width)+4;
+          c.fillStyle='#10141edd';
+          c.fillRect(right-width-2,py-7,width,14);
+          c.fillStyle='#9daac0';
+          c.fillText(text,right-4,py,53);
+        }
       }
       function cross(c,height){
         if(!cursor)return;
         c.setLineDash([4,3]);
-        stroke(c,x(index),0,x(index),height,'#d7e6f4');
+        stroke(c,x(index),24,x(index),height,'#b8c5d5');
         c.setLineDash([]);
+        if(c!==ctx||lower.hidden){
+          const bar=bars[index];
+          badge(c,bar.session_date.slice(5)+' '+bar.ts.slice(11,16),
+            clamp(x(index)-44,0,w-88),height+12,88,'#354159','#ebeff8');
+        }
       }
-      sessions(ctx,bottom,lower.hidden);
-      for(const v of new Set([hi,hi/2,0,lo/2,lo])){
-        if(v && Math.abs(y(v)-y(0))<16)continue;
-        stroke(ctx,left,y(v),right,y(v),v?'#223143':'#75879a');
-        ctx.fillStyle='#a5b5c8';
-        ctx.fillText(format(v),1,y(v),left-4);
-      }
-      const leaders=new Set([...ranked.slice(0,2),...ranked.slice(-2)]);
-      const strong=l=>focus?focus===l.name:leaders.has(l);
+      const factor=unit==='%'?100:1;
+      const tickLabels=grid(ctx,bottom,lo*factor,hi*factor,v=>y(v/factor),unit,lower.hidden);
       ctx.lineJoin='round';
-      for(const line of [...lines].sort((a,b)=>Number(strong(a))-Number(strong(b)))){
-        ctx.globalAlpha=strong(line) ? 1 : focus ? .2 : .48;
-        ctx.lineWidth=strong(line)?(focus?2.2:1.9):1.15;
-        ctx.strokeStyle=line.color;
+      const colors=new Map(ranked.map(l=>[l.name,l.color]));
+      const color=l=>l.name===focus?cyan:colors.get(l.name)||middle;
+      const weight=l=>l.name===focus?2.2:color(l)===middle?1:1.8;
+      for(const line of [...lines].sort((a,b)=>weight(a)-weight(b))){
+        ctx.globalAlpha=focus&&line.name!==focus ? .18:1;
+        ctx.lineWidth=weight(line);
+        ctx.strokeStyle=color(line);
         ctx.beginPath();
         let pen=false;
         line.points.forEach((v,i)=>{
@@ -134,53 +201,79 @@ const RadarCanvas = (() => {
         ctx.stroke();
       }
       ctx.lineWidth=ctx.globalAlpha=1;
-      labels.forEach((line,i)=>{
-        ctx.globalAlpha=strong(line) ? 1 : focus ? .38 : .78;
-        stroke(ctx,x(bars.length-1),y(line.points.at(-1)),right+9,rows[i],line.color);
-        ctx.fillStyle=line.color;
-        ctx.fillText(line.name,right+12,rows[i],w-right-13);
+      drawTicks(ctx,tickLabels);
+      ctx.font='600 11px system-ui';
+      labels.forEach((l,i)=>{
+        ctx.globalAlpha=focus&&l.name!==focus ? .45:1;
+        badge(ctx,l.name,right+2,rows[i],53,'#1c2332',color(l)===middle?'#9daac0':color(l));
       });
       ctx.globalAlpha=1;
       cross(ctx,bottom);
       if(cursor&&Number.isFinite(selected?.points[index])){
-        ctx.fillStyle=selected.color;
+        ctx.fillStyle=color(selected);
         ctx.beginPath();
         ctx.arc(x(index),y(selected.points[index]),4,0,Math.PI*2);
         ctx.fill();
       }
+      const [title,flag]=header((focus||cursor)&&selected,index);
+      ctx.textAlign='left';
+      ctx.fillStyle=focus?cyan:'#ebeff8';
+      const flagWidth=flag?ctx.measureText(flag).width+14:0;
+      ctx.fillText(title,8,14,w-22-flagWidth);
+      if(flag)badge(ctx,flag,Math.min(w-6-flagWidth,ctx.measureText(title).width+16),14,flagWidth,
+        flag.includes('WARN')?'#56232e':'#1c2332','#ebeff8');
       if(!lower.hidden){
+        box(ctx,w/2-18,h-4,36,3,'#59677e');
         const {ctx:c,h:height,d}=surface(lower);
-        const base=height-22;
-        sessions(c,base,true);
+        const base=height-24;
         const valid=bar=>bar?.length>=4&&bar.slice(0,4).every(Number.isFinite);
         const quotes=candles.filter(valid);
         const high=Math.max(...quotes.map(b=>b[1])),low=Math.min(...quotes.map(b=>b[2]));
-        const price=v=>10+(high-v)/(high-low||1)*(base-18);
+        const price=v=>start+(high-v)/(high-low||1)*(base-start);
         const snap=v=>Math.round(v*d)/d;
-        c.fillStyle='#a5b5c8';
-        c.fillText(benchmark,4,14,left-6);
-        if(quotes.length)for(const v of new Set([high,(high+low)/2,low])){
-          stroke(c,left,price(v),right,price(v),'#263547');
-          c.fillText(v.toFixed(2),right+6,price(v),w-right-8);
-        }
+        const tint=bar=>bar[3]>=bar[0]?'#26a69a':'#ef5350';
+        const last=quotes.at(-1);
+        const priceLabels=grid(c,base,low,high,price,'',true,price(last?.[3]));
         candles.forEach((bar,i)=>{
           if(!valid(bar))return;
           const [o,h,l,close]=bar,body=snap(Math.max(1,Math.min(16,pitch*.76)));
-          c.fillStyle=close>=o?'#26b59e':'#ef6268';
-          c.fillRect(snap(x(i)),snap(price(h)),1/d,Math.max(1/d,snap(price(l))-snap(price(h))));
-          c.fillRect(snap(x(i)-body/2),snap(price(Math.max(o,close))),body,Math.max(1/d,Math.abs(snap(price(close))-snap(price(o)))));
+          c.fillStyle=tint(bar);
+          c.fillRect(snap(x(i)-.5),snap(price(h)),1,Math.max(1,snap(price(l))-snap(price(h))));
+          c.fillRect(snap(x(i)-body/2),snap(price(Math.max(o,close))),body,Math.max(1,Math.abs(snap(price(close))-snap(price(o)))));
         });
+        drawTicks(c,priceLabels);
         cross(c,base);
+        c.font='600 11px system-ui';
+        if(last)badge(c,'$'+last[3].toFixed(2),right+2,price(last[3]),53,tint(last),'#090f18');
+        c.textAlign='left';
+        c.fillStyle='#ebeff8';
+        const bar=candles[index];
+        const change=valid(bar)&&quotes[0][3]>0?(bar[3]/quotes[0][3]-1)*100:0;
+        const quote=!valid(bar)?'—':cursor?
+          [...'OHLC'].map((k,j)=>k+' '+bar[j].toFixed(2)).join('  '):
+          '$'+bar[3].toFixed(2)+' ('+(change>0?'+':'')+change.toFixed(1)+'%)';
+        c.fillText(benchmark+' · '+quote,8,14,w-16);
       }
       const {ctx:r,h:rh}=surface(rail);
       const a=w*range.start/n,b=w*(range.end+1)/n;
-      r.fillStyle='#1c2938';
-      r.fillRect(0,6,w,rh-12);
-      r.fillStyle='#315872';
-      r.fillRect(a,6,b-a,rh-12);
-      r.fillStyle='#90d8eb';
-      for(const edge of [a,b])r.fillRect(clamp(edge-3,0,w-6),3,6,rh-6);
-      update(range,bars[index],candles[index],selected,index,locked,focus);
+      box(r,0,3,w,rh-6,'#151b28');
+      const closes=history.filter(Number.isFinite);
+      const min=Math.min(...closes),span=Math.max(...closes)-min||1;
+      r.beginPath();
+      history.forEach((v,i)=>{
+        if(Number.isFinite(v))r.lineTo((i+.5)*w/n,rh-7-(v-min)/span*(rh-14));
+      });
+      r.strokeStyle='#7189b0';
+      r.stroke();
+      box(r,a,3,b-a,rh-6,'#497ff53d');
+      r.strokeStyle='#85afff';
+      r.stroke();
+      for(const edge of [a,b]){
+        const px=clamp(edge-4,0,w-8);
+        box(r,px,2,8,rh-4,'#85afff',4);
+        box(r,px+3,rh/2-5,2,10,'#233657');
+      }
+      update(range,locked,focus,colors);
     }
     const pointers=new Map();
     let drag,pinch,timer,wheelSize,wheelTime=-Infinity;
@@ -192,7 +285,7 @@ const RadarCanvas = (() => {
       hover=null;
       if(canvas===top){
         if(x>=l.right){
-          hover=l.labels.find((_,j)=>Math.abs(l.rows[j]-y)<=7)?.name;
+          hover=l.labels.find((_,j)=>Math.abs(l.rows[j]-y)<=9)?.name;
         }else{
           for(const line of l.lines){
             if(!Number.isFinite(line.points[i]))continue;
@@ -290,9 +383,9 @@ const RadarCanvas = (() => {
     observer.observe(root);
     schedule();
     return {select,preview(name){hover=name;schedule()},refresh:clear,
-      preset(size){change(preset(n,range.end,size))},
+      reset(){change(preset(n,n-1,initial))},preset(size){change(preset(n,range.end,size))},
       pane(show){lower.hidden=!show;clear()}};
   }
-  return {mount,bounds,preset,zoom,spread};
+  return {mount,bounds,preset,zoom,spread,rank,badges,ticks};
 })();
 if(typeof module!=='undefined')module.exports=RadarCanvas;

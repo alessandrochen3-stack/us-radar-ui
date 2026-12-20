@@ -32,9 +32,9 @@ function normalized(value,market,row,mode) {
 function viewport(feed,start,end,rth,mode) {
   const bars = feed.bars.slice(start,end+1), candles = feed.qqq_ohlc.slice(start,end+1);
   const market = cumulative(bars,candles.map(c=>c?.[0]),candles.map(c=>c?.[3]),rth);
-  const lines = Object.entries(feed.symbols).map(([name,row],i)=>{
+  const lines = Object.entries(feed.symbols).map(([name,row])=>{
     const returns = cumulative(bars,row.open.slice(start,end+1),row.close.slice(start,end+1),rth);
-    return {name,row,color:'hsl('+((164+i*137.5)%360)+' 80% 70%)',
+    return {name,row,
       points:returns.map((v,j)=>normalized(v,market[j],row,mode))};
   });
   return {bars,candles,lines};
@@ -49,12 +49,18 @@ else {
     const toggle = document.createElement('div'), panel = document.createElement('section');
     toggle.className='stock-views prop-switch';
     toggle.innerHTML='<button aria-pressed="true">EOD Table</button><button aria-pressed="false">65m Spaghetti</button>';
-    root.append(toggle,original,panel);
+    const toolbar=document.createElement('div');
+    toolbar.className='prop-toolbar';
+    toolbar.append(toggle);
+    root.append(toolbar,original,panel);
     panel.hidden=true;
     toggle.onclick=async e=>{
       if (e.target.tagName!=='BUTTON') return;
       const chart=e.target===toggle.lastChild;
       for(const b of toggle.children) b.setAttribute('aria-pressed',String(b===e.target));
+      toolbar.classList.toggle('chart-mode',chart);
+      toggle.firstChild.textContent=chart?'EOD':'EOD Table';
+      toggle.lastChild.textContent=chart?'65m':'65m Spaghetti';
       original.hidden=chart;
       panel.hidden=!chart;
       if (!chart || panel.querySelector('canvas')) return;
@@ -65,7 +71,7 @@ else {
           return r.json();
         });
         const feed=await request;
-        if (panel.isConnected && !panel.hidden && !panel.querySelector('canvas')) plot(panel,feed);
+        if (panel.isConnected && !panel.hidden && !panel.querySelector('canvas')) plot(panel,feed,toolbar);
       } catch {
         request=null;
         panel.innerHTML='<p role="status">65m data unavailable. Select 65m Spaghetti to retry.</p>';
@@ -74,17 +80,17 @@ else {
   };
 }
 
-function plot(panel,feed) {
-  const settings={returns:'RTH-Only',mode:'β+Vol',zoom:'5D',overlay:true};
+function plot(panel,feed,toolbar) {
+  const settings={returns:'RTH',mode:'β+Vol',zoom:'5D',overlay:true};
   let engine;
   const controls=document.createElement('div'), chart=document.createElement('div');
-  const legend=document.createElement('div'), hud=document.createElement('div');
+  const legend=document.createElement('div');
   controls.className='prop-controls';
   chart.className='prop-plot';
-  legend.className='stock-views prop-legend';
-  hud.className='prop-hud';
-  panel.replaceChildren(controls,hud,chart,legend);
-  for(const [key,items] of Object.entries({returns:['RTH-Only','Total'],mode:['Raw','Beta','Vol','β+Vol'],zoom:['3D','5D','10D','15D'],overlay:['QQQ']})){
+  legend.className='prop-legend';
+  toolbar.append(controls);
+  panel.replaceChildren(chart,legend);
+  for(const [key,items] of Object.entries({returns:['RTH','Total'],mode:['Raw','Beta','Vol','β+Vol'],zoom:['3D','5D','10D','15D'],overlay:['QQQ']})){
     const group=document.createElement('div');
     group.className='stock-views';
     for(const label of items){
@@ -102,48 +108,59 @@ function plot(panel,feed) {
     controls.append(group);
   }
   const anchor=document.createElement('small');
+  const reset=document.createElement('button');
+  reset.textContent='↺';
+  reset.title='Reset to latest 5D';
+  reset.onclick=()=>engine.reset();
+  const stamp=document.createElement('span');
+  anchor.append(stamp,reset);
   controls.append(anchor);
-  const pct=n=>Number.isFinite(n)?(100*n).toFixed(2)+'%':'—';
-  const number=n=>Number.isFinite(n)?n.toFixed(2):'—';
-  const format=n=>settings.mode.includes('Vol')?(Number.isFinite(n)?number(n)+'σ':'—'):pct(n);
-  const time=bar=>bar.session_date+' '+bar.ts.slice(11,16)+' ET';
+  const signed=(n,d,unit)=>Number.isFinite(n)?(n>0?'+':'')+n.toFixed(d)+unit:'—';
+  const pct=n=>Number.isFinite(n)?signed(n*100,1,'%'):'—';
+  function header(line,i){
+    if(!line)return ['PROP 16 · 65m · '+settings.returns];
+    const {name,points,row}=line;
+    const value=settings.mode.includes('Vol')?signed(points[i],2,'σ'):pct(points[i]);
+    return [name+' '+value+' · RTH '+pct(row.rth_pct)+' · Gap '+pct(row.gap_pct),
+      (row.svr_warn?'SVR-WARN  ':'')+'Skew Z '+signed(row.skew_z,1,'')];
+  }
   let view,cacheKey;
   function model({start,end}){
     const key=[start,end,settings.returns,settings.mode].join('/');
     if(key!==cacheKey){
-      view=viewport(feed,start,end,settings.returns==='RTH-Only',settings.mode);
+      view=viewport(feed,start,end,settings.returns==='RTH',settings.mode);
+      view.unit=settings.mode.includes('Vol')?'σ':'%';
       cacheKey=key;
     }
     return view;
   }
-  for(const {name,color} of model({start:0,end:0}).lines){
+  for(const name of Object.keys(feed.symbols)){
     const b=document.createElement('button');
     b.textContent=name;
-    b.style.color=color;
+
     b.onclick=()=>engine.select(name);
     b.onpointerenter=e=>{if(e.pointerType==='mouse')engine.preview(name)};
     b.onpointerleave=()=>engine.preview(null);
     legend.append(b);
   }
-  function update({start,end},bar,candle,line,i,locked,focus){
+  function update({start,end},locked,focus,colors){
     settings.zoom=(end-start+1)/6+'D';
-    for(const b of controls.querySelectorAll('button')){
+    for(const b of controls.querySelectorAll('[data-key]')){
       const value=settings[b.dataset.key];
       b.setAttribute('aria-pressed',String(value===true||value===b.textContent));
     }
+    const ranked=[...colors.keys()];
     for(const b of legend.children){
+      const rank=ranked.indexOf(b.textContent);
+      b.style.order=rank<0?ranked.length:rank;
+      const color=colors.get(b.textContent);
+      b.style.color=b.textContent===locked?'#91f5ff':color?.startsWith('#')?color:'#9daac0';
       b.setAttribute('aria-pressed',String(b.textContent===locked));
       b.style.opacity=focus&&focus!==b.textContent?'.5':'1';
     }
-    anchor.textContent='Anchor: '+time(feed.bars[start]).slice(5);
-    const [o,h,l,c]=candle||[];
-    const {row,points,color,name}=line;
-    hud.innerHTML=esc(time(bar))+' · slot '+esc(String(bar.slot))+(bar.is_partial?' · partial':'')+
-      '<br><strong>QQQ</strong> O '+number(o)+' H '+number(h)+' L '+number(l)+' C '+number(c)+' '+pct(o>0&&c>0?c/o-1:null)+
-      '<br><b style="color:'+color+'">'+esc(name)+'</b> <strong>'+settings.mode+' '+format(points[i])+'</strong>'+
-      ' · Latest RTH% '+pct(row.rth_pct)+' · Gap% '+pct(row.gap_pct)+'<br>'+
-      (row.svr_warn?'<span class="prop-warn">SVR-WARN '+esc(row.svr_date||'—')+'</span> ':'')+
-      '<span>Skew Z '+number(row.skew_z)+' '+esc(row.skew_date||'—')+'</span>';
+    const bar=feed.bars[start];
+    stamp.textContent=bar.session_date.slice(5)+' '+bar.ts.slice(11,16);
   }
-  engine=RadarCanvas.mount(chart,{length:feed.bars.length,model,update,format,benchmark:'QQQ'});
+  engine=RadarCanvas.mount(chart,{length:feed.bars.length,model,update,header,
+    history:feed.qqq_ohlc.map(q=>q?.[3]),benchmark:'QQQ'});
 }

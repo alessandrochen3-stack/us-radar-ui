@@ -1,0 +1,35 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {rank,badges,spread,ticks}=require('../radar_canvas.js');
+const lines=Array.from({length:16},(_,i)=>({name:String(i),points:[i,15-i]}));
+
+test('viewport endpoints determine both gradients and muted middle',()=>{
+  const sorted=rank([...lines].reverse());
+  assert.deepEqual(sorted.map(l=>l.color),[
+    '#00e676','#26a69a','#4dd0e1','#80cbc4','#a5d6a7',
+    ...Array(6).fill('rgba(155, 168, 188, 0.25)'),
+    '#ffab91','#ef9a9a','#ff8a65','#ff7043','#ff5252'
+  ]);
+  assert.equal(rank(lines.map(l=>({...l,points:l.points.slice(0,1)})))[0].name,'15');
+  assert.equal(rank([{points:[1,null]}]).length,0);
+});
+test('nice ticks avoid fractional noise and handle flat ranges',()=>{
+  assert.deepEqual(ticks(-4.06,4.06,200),[-4,-2,0,2,4]);
+  assert.deepEqual(ticks(626,678,120),[640,660]);
+  assert.deepEqual(ticks(-.31,.31,280),[-.3,-.2,-.1,0,.1,.2,.3]);
+  assert.deepEqual(ticks(0,0,200),[0]);
+});
+test('mobile caps both tails, reserves focus, and spreads crowded pills',()=>{
+  const sorted=rank(lines);
+  assert.deepEqual(badges(sorted,10).map(l=>+l.name),[0,1,2,3,4,11,12,13,14,15]);
+  for(const size of [6,10,16]){
+    const visible=badges(sorted,size,'8');
+    assert.equal(visible.length,size);
+    assert.ok(visible.some(l=>l.name==='8'));
+    for(const edge of [34,360]){
+      const rows=spread(visible.map(()=>edge),34,360,21);
+      assert.ok(rows[0]>=34&&rows.at(-1)<=360);
+      assert.ok(rows.every((y,i)=>!i||y-rows[i-1]>=21));
+    }
+  }
+});
