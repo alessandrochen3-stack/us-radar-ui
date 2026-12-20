@@ -159,8 +159,19 @@ nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.t
 .prop-switch,.prop-controls,.prop-legend{margin:12px 0}
 .prop-controls{display:flex;flex-wrap:wrap;gap:8px 14px}
 .prop-controls .stock-views{width:auto}
-.prop-plot{height:clamp(265px,42vh,490px);touch-action:pan-y;user-select:none;-webkit-touch-callout:none;cursor:crosshair;background:var(--panel);border-radius:10px}
-.prop-plot text{fill:var(--muted);font:10px var(--mono)}
+.prop-plot{height:clamp(420px,57svh,740px);display:flex;flex-direction:column;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair;background:var(--panel);border-radius:10px}
+.prop-plot canvas{width:100%;min-height:0;flex:7 1 0;touch-action:none}
+.prop-plot canvas:nth-child(2){flex:3 1 0;border-top:1px solid var(--line)}
+.prop-plot canvas:last-child{flex:0 0 30px;cursor:ew-resize}
+.prop-controls{align-items:center;gap:6px}
+.prop-controls small{font:11px var(--mono);color:var(--ink);background:var(--panel);padding:5px;border-radius:6px}
+.prop-legend.stock-views{flex-wrap:wrap}
+@media(max-width:600px){
+.prop-controls .stock-views button{font-size:11px;padding:6px}
+.prop-controls .stock-views{gap:2px}
+.prop-hud.prop-hud{font:11px/1.6 var(--mono);min-height:90px}
+.prop-plot{height:clamp(390px,49svh,560px)}
+}
 .prop-hud{font:12px/1.9 var(--mono);color:var(--muted);min-height:72px}
 .prop-hud strong{color:var(--ink)}
 .prop-hud span{display:inline-block;background:var(--line);border-radius:12px;padding:0 6px}
@@ -181,6 +192,7 @@ nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.t
 <div class="flex"><h2 id="ticker"></h2><button id="close" aria-label="Close">×</button></div>
 <div id="detail"></div><button id="copy">Copy ticker</button>
 </dialog>
+<script src="./radar_canvas.js"></script>
 <script src="./prop65.js"></script>
 <script>
 'use strict';
