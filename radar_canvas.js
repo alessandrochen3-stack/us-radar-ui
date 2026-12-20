@@ -90,7 +90,7 @@ const RadarCanvas = (() => {
     ctx.lineTo(right,bottom);
     ctx.stroke();
   }
-  function mount(root,{length:n,model,update,header,history,benchmark,initial=30}) {
+  function mount(root,{length:n,model,update,header,history,benchmark,initial=30,minimum=6}) {
     const [top,lower,rail]=['Performance',benchmark,'Visible range'].map(title=>{
       const canvas=document.createElement('canvas');
       canvas.setAttribute('aria-label',title);
@@ -177,7 +177,7 @@ const RadarCanvas = (() => {
         c.setLineDash([]);
         if(c!==ctx||lower.hidden){
           const bar=bars[index];
-          badge(c,bar.session_date.slice(5)+' '+bar.ts.slice(11,16),
+          badge(c,bar.ts ? bar.session_date.slice(5)+' '+bar.ts.slice(11,16) : bar.session_date,
             clamp(x(index)-44,0,w-88),height+12,88,'#354159','#ebeff8');
         }
       }
@@ -339,7 +339,7 @@ const RadarCanvas = (() => {
         pointers.set(e.pointerId,p);
         if(pinch){
           const [a,b]=pointers.values();
-          change(zoom(n,pinch.center,fraction((a.x+b.x)/2),pinch.size*pinch.distance/Math.max(1,Math.abs(a.x-b.x))));
+          change(zoom(n,pinch.center,fraction((a.x+b.x)/2),Math.max(minimum,pinch.size*pinch.distance/Math.max(1,Math.abs(a.x-b.x)))));
           return;
         }
         if(drag.hold)return inspect(p);
@@ -349,8 +349,8 @@ const RadarCanvas = (() => {
         drag.moved=true;
         const {start,end,size,handle}=drag;
         const delta=Math.round(handle?dx*n/canvas.clientWidth:-dx/layout.pitch);
-        if(handle==='left')change(preset(n,end,clamp(size-delta,6,end+1)));
-        else if(handle==='right')change(bounds(n,start,clamp(size+delta,6,n-start)));
+        if(handle==='left')change(preset(n,end,clamp(size-delta,minimum,end+1)));
+        else if(handle==='right')change(bounds(n,start,clamp(size+delta,minimum,n-start)));
         else change(bounds(n,start+delta,size));
       };
       function release(e){
@@ -375,7 +375,7 @@ const RadarCanvas = (() => {
         // Accumulate sub-bar trackpad deltas before snapping the visible span.
         if(e.timeStamp-wheelTime>180 || Math.round(wheelSize)!==count())wheelSize=count();
         wheelTime=e.timeStamp;
-        wheelSize=clamp(wheelSize*Math.exp(clamp(delta*.0025,-1.5,1.5)),Math.min(n,6),n);
+        wheelSize=clamp(wheelSize*Math.exp(clamp(delta*.0025,-1.5,1.5)),Math.min(n,minimum),n);
         change(zoom(n,range.start+f*(count()-1),f,wheelSize));
       },{passive:false});
     }

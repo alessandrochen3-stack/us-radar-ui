@@ -18,7 +18,7 @@ function cumulative(bars, opens, closes, rth) {
 
 function normalized(value,market,row,mode) {
   if (!Number.isFinite(value)) return null;
-  if (mode === 'Beta' || mode === 'β+Vol') {
+  if (mode === 'β+Vol') {
     if (!Number.isFinite(market) || !Number.isFinite(row.beta_qqq)) return null;
     value -= row.beta_qqq*market;
   }
@@ -90,7 +90,7 @@ function plot(panel,feed,toolbar) {
   legend.className='prop-legend';
   toolbar.append(controls);
   panel.replaceChildren(chart,legend);
-  for(const [key,items] of Object.entries({returns:['RTH','Total'],mode:['Raw','Beta','Vol','β+Vol'],zoom:['3D','5D','10D','15D'],overlay:['QQQ']})){
+  for(const [key,items] of Object.entries({returns:['RTH','Total'],mode:['Raw','Vol','β+Vol'],zoom:['3D','5D','10D','15D'],overlay:['QQQ']})){
     const group=document.createElement('div');
     group.className='stock-views';
     for(const label of items){

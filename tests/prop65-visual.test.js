@@ -33,3 +33,14 @@ test('mobile caps both tails, reserves focus, and spreads crowded pills',()=>{
     }
   }
 });
+
+test('PROP offers only Raw, Vol and β+Vol',()=>{
+  const source=require('node:fs').readFileSync(require.resolve('../prop65.js'),'utf8');
+  assert.match(source,/mode:\['Raw','Vol','β\+Vol'\]/);
+  assert.doesNotMatch(source,/'Beta'/);
+  const {normalized}=require('../prop65.js');
+  const row={sigma_1d:Math.sqrt(6),beta_qqq:2};
+  assert.equal(normalized(5,2,row,'Raw'),5);
+  assert.equal(normalized(5,2,row,'Vol'),5);
+  assert.equal(normalized(5,2,row,'β+Vol'),1);
+});
