@@ -16,7 +16,7 @@ function cumulative(bars, opens, closes, rth) {
   });
 }
 
-function normalized(value,market,row,mode) {
+function normalized(value,market,row,mode,horizon=1) {
   if (!Number.isFinite(value)) return null;
   if (mode === 'β+Vol') {
     if (!Number.isFinite(market) || !Number.isFinite(row.beta_qqq)) return null;
@@ -24,7 +24,7 @@ function normalized(value,market,row,mode) {
   }
   if (mode === 'Vol' || mode === 'β+Vol') {
     if (!(row.sigma_1d > 0)) return null;
-    value /= row.sigma_1d/Math.sqrt(6);
+    value /= row.sigma_1d/Math.sqrt(6)*horizon;
   }
   return value;
 }
@@ -32,10 +32,11 @@ function normalized(value,market,row,mode) {
 function viewport(feed,start,end,rth,mode) {
   const bars = feed.bars.slice(start,end+1), candles = feed.qqq_ohlc.slice(start,end+1);
   const market = cumulative(bars,candles.map(c=>c?.[0]),candles.map(c=>c?.[3]),rth);
+  const horizon=Math.sqrt(Math.max(1,end-start));
   const lines = Object.entries(feed.symbols).map(([name,row])=>{
     const returns = cumulative(bars,row.open.slice(start,end+1),row.close.slice(start,end+1),rth);
     return {name,row,
-      points:returns.map((v,j)=>normalized(v,market[j],row,mode))};
+      points:returns.map((v,j)=>normalized(v,market[j],row,mode,horizon))};
   });
   return {bars,candles,lines};
 }

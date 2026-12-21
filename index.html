@@ -167,9 +167,13 @@ nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.t
 .chart-mode .prop-controls div:nth-child(n+3){order:2}
 .chart-mode small{font:11px var(--mono);color:#ebeff8;padding-left:6px}
 .chart-mode small button{font-size:16px}
-.prop-plot{height:max(420px,calc(100svh - 224px));display:flex;flex-direction:column;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair;background:#10141e}
-.prop-plot canvas{width:100%;min-height:0;flex:65 1 0;touch-action:none}
-.prop-plot canvas:nth-child(2){flex:35 1 0;border-top:1px solid #59677e}
+.prop-plot{height:max(420px,calc(100svh - 224px));display:flex;flex-direction:column;position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair;background:#10141e}
+.prop-plot canvas{width:100%;min-height:0;flex:68 1 0;touch-action:pan-y}
+.prop-plot canvas:nth-child(2){flex:32 1 0;box-shadow:0 -1px #59677e}
+.pane-splitter{position:absolute;left:50%;transform:translate(-50%,-50%);width:76px;height:26px;cursor:row-resize;touch-action:none}
+.pane-splitter::after{content:"";position:absolute;inset:11px 18px;background:#8394af;border-radius:4px}
+.daily-controls small[hidden]{display:none}
+.daily-controls select{background:#1c2332;color:#ebeff8;border:1px solid var(--line);border-radius:6px;height:30px}
 .prop-plot canvas:last-child{flex:0 0 34px;cursor:ew-resize}
 .prop-legend{overflow-x:auto;scrollbar-width:none}
 .prop-legend button{flex:none;background:#1c2332;border:1px solid #2a3244;border-radius:14px}

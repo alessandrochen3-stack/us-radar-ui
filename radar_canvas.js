@@ -2,6 +2,7 @@
 
 const RadarCanvas = (() => {
   const clamp = (v,min,max) => Math.max(min,Math.min(max,v));
+  const paneRatio=v=>Number.isFinite(v)?clamp(v,.20,.60):.32;
   function bounds(n,left,count) {
     count=clamp(Math.round(count),Math.min(6,n),n);
     const start=clamp(Math.round(left),0,n-count);
@@ -98,6 +99,27 @@ const RadarCanvas = (() => {
       return canvas;
     });
     let range=preset(n,n-1,initial),frame,locked,hover,cursor,layout;
+    const handle=document.createElement('div');
+    handle.className='pane-splitter';
+    root.insertBefore(handle,rail);
+    const storageKey='radar.benchmarkRatio';
+    let ratio=.32,dragPane;
+    try{ratio=paneRatio(parseFloat(localStorage.getItem(storageKey)))}catch{}
+    handle.onpointerdown=e=>{
+      if(dragPane||e.button!==0)return;
+      handle.setPointerCapture(e.pointerId);
+      dragPane={id:e.pointerId,y:e.clientY,ratio,height:top.clientHeight+lower.clientHeight};
+    };
+    handle.onpointermove=e=>{
+      if(e.pointerId!==dragPane?.id)return;
+      ratio=paneRatio(dragPane.ratio+(dragPane.y-e.clientY)/dragPane.height);
+      schedule();
+    };
+    handle.onlostpointercapture=handle.onpointercancel=handle.onpointerup=e=>{
+      if(e.pointerId!==dragPane?.id)return;
+      dragPane=null;
+      try{localStorage.setItem(storageKey,String(ratio))}catch{}
+    };
     const count=()=>range.end-range.start+1;
     function schedule(){
       frame ||= requestAnimationFrame(draw);
@@ -114,9 +136,15 @@ const RadarCanvas = (() => {
     }
     function draw(){
       frame=0;
+      top.style.flexGrow=1-ratio;
+      lower.style.flexGrow=ratio;
       const main=surface(top);
       if(!main)return;
-      const {bars,candles,lines,unit}=model(range);
+      const view=model(range,locked);
+      const {bars,candles,lines,unit}=view;
+      const label=view.benchmark??benchmark;
+      lower.setAttribute('aria-label',label);
+      handle.style.top=main.h+'px';
       const {ctx,w,h}=main;
       const left=5,right=w-58;
       const pitch=(right-left)/bars.length,x=i=>left+(i+.5)*pitch;
@@ -223,7 +251,6 @@ const RadarCanvas = (() => {
       if(flag)badge(ctx,flag,Math.min(w-6-flagWidth,ctx.measureText(title).width+16),14,flagWidth,
         flag.includes('WARN')?'#56232e':'#1c2332','#ebeff8');
       if(!lower.hidden){
-        box(ctx,w/2-18,h-4,36,3,'#59677e');
         const {ctx:c,h:height,d}=surface(lower);
         const base=height-24;
         const valid=bar=>bar?.length>=4&&bar.slice(0,4).every(Number.isFinite);
@@ -233,7 +260,7 @@ const RadarCanvas = (() => {
         const snap=v=>Math.round(v*d)/d;
         const tint=bar=>bar[3]>=bar[0]?'#26a69a':'#ef5350';
         const last=quotes.at(-1);
-        const priceLabels=grid(c,base,low,high,price,'',true,price(last?.[3]));
+        const priceLabels=last?grid(c,base,low,high,price,'',true,price(last[3])):[];
         candles.forEach((bar,i)=>{
           if(!valid(bar))return;
           const [o,h,l,close]=bar,body=snap(Math.max(1,Math.min(16,pitch*.76)));
@@ -252,15 +279,16 @@ const RadarCanvas = (() => {
         const quote=!valid(bar)?'—':cursor?
           [...'OHLC'].map((k,j)=>k+' '+bar[j].toFixed(2)).join('  '):
           '$'+bar[3].toFixed(2)+' ('+(change>0?'+':'')+change.toFixed(1)+'%)';
-        c.fillText(benchmark+' · '+quote,8,14,w-16);
+        c.fillText(label+' · '+quote,8,14,w-16);
       }
       const {ctx:r,h:rh}=surface(rail);
       const a=w*range.start/n,b=w*(range.end+1)/n;
       box(r,0,3,w,rh-6,'#151b28');
-      const closes=history.filter(Number.isFinite);
+      const trail=view.history??history;
+      const closes=trail.filter(Number.isFinite);
       const min=Math.min(...closes),span=Math.max(...closes)-min||1;
       r.beginPath();
-      history.forEach((v,i)=>{
+      trail.forEach((v,i)=>{
         if(Number.isFinite(v))r.lineTo((i+.5)*w/n,rh-7-(v-min)/span*(rh-14));
       });
       r.strokeStyle='#7189b0';
@@ -384,8 +412,8 @@ const RadarCanvas = (() => {
     schedule();
     return {select,preview(name){hover=name;schedule()},refresh:clear,
       reset(){change(preset(n,n-1,initial))},preset(size){change(preset(n,range.end,size))},
-      pane(show){lower.hidden=!show;clear()}};
+      pane(show){handle.hidden=lower.hidden=!show;clear()}};
   }
-  return {mount,bounds,preset,zoom,spread,rank,badges,ticks};
+  return {mount,paneRatio,bounds,preset,zoom,spread,rank,badges,ticks};
 })();
 if(typeof module!=='undefined')module.exports=RadarCanvas;

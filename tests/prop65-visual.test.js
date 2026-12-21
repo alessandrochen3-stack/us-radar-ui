@@ -44,3 +44,24 @@ test('PROP offers only Raw, Vol and β+Vol',()=>{
   assert.equal(normalized(5,2,row,'Vol'),5);
   assert.equal(normalized(5,2,row,'β+Vol'),1);
 });
+
+test('65m scales Vol and beta residuals by one viewport horizon',()=>{
+  const {viewport}=require('../prop65.js');
+  const bars=Array.from({length:32},(_,slot)=>({slot}));
+  const feed={bars,qqq_ohlc:bars.map((_,i)=>[100,0,0,100+i]),symbols:{}};
+  for(const k of [3,4])feed.symbols[k]={open:[],close:bars.map((_,i)=>100+k*i),
+    sigma_1d:Math.sqrt(6)*.01,beta_qqq:2};
+  for(const mode of ['Vol','β+Vol']){
+    const {lines}=viewport(feed,0,31,false,mode);
+    for(let i=1;i<=31;i++){
+      const expected=(mode==='Vol'?3:1)*i/Math.sqrt(31);
+      assert.ok(Math.abs(lines[0].points[i]-expected)<1e-10);
+      assert.ok(lines[1].points[i]>lines[0].points[i]);
+    }
+  }
+});
+
+test('splitter clamps and defaults invalid storage',()=>{
+  const {paneRatio}=require('../radar_canvas.js');
+  assert.deepEqual([-.1,.4,.9,NaN].map(paneRatio),[.2,.4,.6,.32]);
+});
