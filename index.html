@@ -79,6 +79,10 @@ tr[data-symbol]:hover{background:#192430}
 .sym{font:650 13px/1.35 var(--mono);display:inline-flex;align-items:center;gap:5px;letter-spacing:0;min-height:40px}
 .pill{display:inline-block;font:600 10px/1.5 var(--mono);padding:1px 5px;border-radius:5px;color:#bdcaff;background:#27314d;white-space:nowrap}
 .pill.warn{color:var(--amber);background:#392e25}
+.pill.coverage65{background:#23323e;color:#b1c5d3}
+.spaghetti .symbol-65{display:table;margin:-6px 0 4px}
+#board-toggle[hidden]{display:none}
+.stock-views button:disabled{opacity:.55;cursor:default}
 .pill.parked{background:#28333f;color:#c3cdd8}
 .theme td:first-child,.theme th:first-child{width:21%}
 .theme td:nth-child(2),.theme th:nth-child(2){width:34%}
@@ -252,8 +256,10 @@ const ink=(n,t)=>'<span class="'+tone(n)+'">'+t+'</span>';
 const date=d=>d?new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}):'—';
 const hashBoard=()=>location.hash.slice(1).split(/[?&]/)[0]==='prop'?'prop16':'themes';
 let data,active=hashBoard(),selected='';
-let openChart=null,zHistory,zHistRequest;
-const state={parked:false,unconfirmed:false,earnings:false,theme:'',search:'',stockView:'group'};
+let openChart=null,zHistory,zHistRequest,index65;
+const state={parked:false,unconfirmed:false,earnings:false,theme:'',search:'',stockView:'group',only65:false};
+const denseView=()=>state.only65&&state.stockView==='group';
+const has65=symbol=>index65&&Object.hasOwn(index65.symbols,symbol);
 const breadth=n=>valid(n)?num(n,0)+'%':'—';
 const sorting={};
 const priceColumns=[['vRS','vrs','number'],['RS %','rs_pct','number']];
@@ -592,10 +598,10 @@ function toolbar(){
   const isStocks=active==='spaghetti',isSkew=active==='skew';
   const themeOptions=[...new Set(data.spaghetti.map(r=>r.theme))].sort();
   const select=isStocks?'<select id="theme" aria-label="Theme"><option value="">All themes</option>'+themeOptions.map(t=>'<option '+(state.theme===t?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select>':'';
-  const toggle=isStocks||isSkew?'<label><input id="toggle" type="checkbox" '+(state[isStocks?'parked':'earnings']?'checked':'')+'>'+(isStocks?'Parked':'Include E0d–E5d')+'</label>':'';
+  const toggle=isStocks||isSkew?'<label id="board-toggle"><input id="toggle" type="checkbox" '+(state[isStocks?'parked':'earnings']?'checked':'')+'>'+(isStocks?'Parked':'Include E0d–E5d')+'</label>':'';
   const views=isStocks?'<div class="stock-views" role="group" aria-label="Spaghetti view">'+
     [['group','By Group'],['flat','Flat All'],['lone','Lone Outliers']].map(([id,label])=>
-      '<button data-stock-view="'+id+'" aria-pressed="'+(state.stockView===id)+'">'+label+'</button>').join('')+'</div>':'';
+      '<button data-stock-view="'+id+'" aria-pressed="'+(state.stockView===id)+'">'+label+'</button>').join('')+'<button id="only65" aria-pressed="'+state.only65+'"'+(index65?'':' disabled')+'>65m Only</button></div>':'';
   return '<div class="toolbar"><input id="search" type="search" placeholder="Find ticker" aria-label="Find ticker" autocomplete="off" value="'+esc(state.search)+'">'+select+toggle+views+(isStocks?'<span class="lone-controls" id="lone-controls" hidden><button id="unconfirmed"></button><small id="lone-parked" hidden></small></span>':'')+'</div>';
 }
 function boardRows(){
@@ -607,8 +613,9 @@ function boardRows(){
   if(active!=='spaghetti')return matches;
   const lone=state.stockView==='lone';
   $('#lone-controls').hidden=!lone;
-  if(!lone)return matches.filter(r=>state.parked||!r.parked);
-  const outliers=Daily.loneOutliers(matches,data.peer_groups,state);
+  const visible=state.only65?matches.filter(r=>has65(r.symbol)):matches;
+  if(!lone)return visible.filter(r=>state.parked||!r.parked);
+  const outliers=Daily.loneOutliers(visible,data.peer_groups,state);
   $('#unconfirmed').textContent='+ Unconfirmed ('+outliers.candidateCount+')';
   $('#unconfirmed').setAttribute('aria-pressed',String(state.unconfirmed));
   $('#lone-parked').hidden=!outliers.parkedCount;
@@ -621,7 +628,13 @@ function propHeader(){
     '<p class="small">VIX '+esc(h.curve)+' · HY '+signed(h.hy_delta5_bp,0)+'bp'+(h.credit_shock?'!':'')+' · COR '+signed(h.cor_z,1)+'z</p>'+(h.partial?'<p class="note">Partial coverage</p>':'')+'</div>';
 }
 function results(){
-  const rows=boardRows();
+  const dense=active==='spaghetti'&&denseView();
+  const groups65=dense?Daily.dense65(index65,data.spaghetti,state.search.toUpperCase().trim(),state.theme):null;
+  if(active==='spaghetti'){
+    $('#board-toggle').hidden=dense;
+    if(dense)$('#lone-controls').hidden=true;
+  }
+  const rows=dense?groups65.flatMap(group=>group.rows):boardRows();
   $('#count').innerHTML=count(rows.length);
   const el=$('#results');
   let html='';
@@ -637,12 +650,28 @@ function results(){
       ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),ink(r.idio_vrs,signed(r.idio_vrs)),
       vol(r.rvol),ink(r.ret_1d,pct(r.ret_1d))
     ],r.parked?'Parked':(r.flags??[]).filter(flag=>!metadataFlags.has(flag)).join(' '),metadataPills(r.flags)+
+      (has65(r.symbol)?'<span class="pill coverage65 symbol-65" title="'+index65.symbols[r.symbol].src+'">65m</span>':'')+
       (r.unconfirmed?'<span class="pill warn">UNCONF</span>':'')+
       (r.smallPeerGroup?'<span class="pill parked">n&lt;5</span>':''));
-    if(state.stockView==='group'){
-      const groups=new Map();
+    if(dense){
+      for(const group of groups65){
+        charts.push([group.name,group.rows]);
+        const rollup=group.kind==='rollup'?' <span class="pill coverage65">Rollup</span>':'';
+        content+='<div class="group"><div>'+esc(group.name)+rollup+'</div><span>'+group.count+
+          ' · '+group.perp+' PERP / '+group.cash+' CASH</span></div><section class="daily-group">'+table(group.rows,stockRow,'spaghetti')+'</section>';
+      }
+    }else if(state.stockView==='group'){
+      const groups=new Map(),nativeRows=new Map();
+      const industryFor=row=>row.industry||(data.peer_groups?'Unclassified':row.theme||'Unclassified');
+      if(index65){
+        for(const row of data.spaghetti){
+          const industry=industryFor(row);
+          if(!nativeRows.has(industry))nativeRows.set(industry,[]);
+          nativeRows.get(industry).push(row);
+        }
+      }
       for(const row of rows){
-        const industry=row.industry||(data.peer_groups?'Unclassified':row.theme||'Unclassified');
+        const industry=industryFor(row);
         if(!groups.has(industry))groups.set(industry,[]);
         groups.get(industry).push(row);
       }
@@ -651,7 +680,9 @@ function results(){
         const list=groups.get(group.industry);
         if(!list)continue;
         charts.push([group.industry,list]);
-        content+='<div class="group">'+esc(group.industry)+'<span>vRS '+signed(group.group_med_vrs)+
+        const coverage=index65?Daily.coverage65(nativeRows.get(group.industry)??[],group.group_count,index65):'';
+        const badge=coverage?' <span class="pill coverage65">'+coverage+'</span>':'';
+        content+='<div class="group"><div>'+esc(group.industry)+badge+'</div>'+'<span>vRS '+signed(group.group_med_vrs)+
           ' · '+breadth(group.group_breadth_pct)+' >0 · ('+group.group_count+')</span></div><section class="daily-group">'+table(list,stockRow,'spaghetti')+'</section>';
       }
     }else{
@@ -669,7 +700,7 @@ function results(){
   el.innerHTML=html+'<div class="panel">'+content+'</div>';
   el.querySelectorAll('.daily-group').forEach((root,i)=>{
     const [title,list]=charts[i];
-    Daily.mount(root,title,list,data,loadExtended);
+    Daily.mount(root,title,list,data,loadExtended,false,dense?index65.symbols:null);
   });
   drawChart();
 }
@@ -685,6 +716,24 @@ function render(){
   if($('#unconfirmed'))$('#unconfirmed').onclick=()=>{state.unconfirmed=!state.unconfirmed;results()};
   if($('#theme'))$('#theme').onchange=e=>{state.theme=e.target.value;results()};
   if($('#toggle'))$('#toggle').onchange=e=>{state[active==='spaghetti'?'parked':'earnings']=e.target.checked;results()};
+  if(active==='spaghetti'){
+    const only65=$('#only65');
+    only65.onclick=()=>{
+      state.only65=!state.only65;
+      only65.setAttribute('aria-pressed',String(state.only65));
+      closeChart();
+      results();
+    };
+    if(index65===undefined)Daily.load65Index().then(index=>{
+      index65=index;
+      const button=$('#only65');
+      if(button&&index){
+        button.disabled=false;
+        results();
+      }else if(button)button.title='65m coverage unavailable';
+    });
+    if(index65===null)only65.title='65m coverage unavailable';
+  }
   results();
   if(active==="prop16")mountProp($("main"));
 }

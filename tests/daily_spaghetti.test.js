@@ -235,3 +235,128 @@ test('65m chart can zoom to two bars while other charts retain their default min
   assert.deepEqual(preset(90,89,2,2),{start:88,end:89});
   assert.deepEqual(preset(90,89,2),{start:84,end:89});
 });
+
+const indexFixture={
+  version:1,updated_utc:'2026-12-22T22:34:59Z',hot_sessions:15,archive_months:[],
+  symbols:Object.fromEntries(['A','B','C','D','E'].map((symbol,i)=>[symbol,{
+    src:i?'CASH':'PERP',shard:i%4,industry:'Tools',sector:'Industrial',group65:'Industrial (Rollup)'
+  }])),
+  groups65:[
+    {name:'Industrial (Rollup)',kind:'rollup',count:5,perp:1,cash:4,members:['A','B','C','D','E','STALE']},
+    {name:'Empty',kind:'industry',count:5,perp:0,cash:5,members:['STALE']},
+    {name:'Thin',kind:'industry',count:2,perp:0,cash:2,members:['B','C']}
+  ]
+};
+function freshDaily(){
+  const path=require.resolve('../daily_spaghetti.js');
+  delete require.cache[path];
+  return require(path);
+}
+
+test('index loads once on demand with cache busting and fails open on bad or unavailable data',async t=>{
+  const fetch=t.mock.method(globalThis,'fetch',async()=>({ok:true,json:async()=>indexFixture}));
+  const {load65Index,parse65Index}=freshDaily();
+  assert.equal(fetch.mock.callCount(),0);
+  const pending=load65Index();
+  assert.equal(load65Index(),pending);
+  assert.equal(await pending,indexFixture);
+  assert.equal(fetch.mock.callCount(),1);
+  const [url,options]=fetch.mock.calls[0].arguments;
+  assert.match(url,/^\.\/hist65\/index\.json\?t=\d+$/);
+  assert.deepEqual(options,{cache:'no-store'});
+  assert.equal(parse65Index({...indexFixture,groups65:[null]}),null);
+  for(const response of [
+    async()=>({ok:false}),async()=>{throw Error('offline')},
+    async()=>({ok:true,json:async()=>{throw Error('invalid JSON')}})
+  ]){
+    fetch.mock.mockImplementation(response);
+    assert.equal(await freshDaily().load65Index(),null);
+  }
+  assert.ok(fetch.mock.calls.slice(1).every(call=>call.arguments[0].includes('/index.json?')));
+});
+
+test('native coverage uses group totals and dense rollups keep union members with missing daily metrics',()=>{
+  const {coverage65,dense65}=require('../daily_spaghetti.js');
+  const row={symbol:'A',theme:'Industrial',vrs:1.6,idio_vrs:.8,rvol:2};
+  assert.equal(coverage65([row,{symbol:'OTHER'}],9,indexFixture),'1/9 · 65m');
+  assert.equal(coverage65([{symbol:'OTHER'}],1,indexFixture),'');
+  const groups=dense65(indexFixture,[row]);
+  assert.deepEqual(groups.map(g=>[g.name,g.kind,g.count,g.perp,g.cash]),
+    [['Industrial (Rollup)','rollup',5,1,4]]);
+  assert.deepEqual(groups[0].rows,[row,...['B','C','D','E'].map(symbol=>({symbol}))]);
+  assert.deepEqual(dense65(indexFixture,[row],'B')[0].rows,[{symbol:'B'}]);
+  assert.deepEqual(dense65(indexFixture,[row],'','Industrial')[0].rows,[row]);
+  assert.deepEqual(dense65(indexFixture,[row],'OTHER'),[]);
+});
+
+test('group mounts request no intraday history until Chart opens in the 65m view',async t=>{
+  function element(){
+    return {
+      children:[],attributes:{},isConnected:true,classList:{toggle(){},add(){}},
+      append(...children){this.children.push(...children)},
+      get childNodes(){return this.children},
+      get lastElementChild(){return this.children.at(-1)},
+      setAttribute(key,value){this.attributes[key]=value}
+    };
+  }
+  const oldDocument=globalThis.document;
+  globalThis.document={createElement:element};
+  t.after(()=>{globalThis.document=oldDocument});
+  const fetch=t.mock.method(globalThis,'fetch',async()=>({ok:false}));
+  const {mount}=freshDaily();
+  const native=element(),dense=element(),names=[{symbol:'A'}];
+  const dailyPaths=[];
+  const dailyHistory=async name=>{dailyPaths.push(name);return null};
+  const data={trade_date:'2026-12-22',source_commit:'fixture'};
+  mount(native,'Tools',names,data,dailyHistory);
+  mount(dense,'Industrial (Rollup)',names,data,dailyHistory,false,indexFixture.symbols);
+  assert.equal(fetch.mock.callCount(),0);
+  await native.children[0].children[0].lastElementChild.onclick();
+  assert.deepEqual(dailyPaths,['A']);
+  assert.ok(fetch.mock.calls.every(call=>!call.arguments[0].includes('65')));
+  const tools=dense.children[0],resolution=tools.children[1];
+  assert.equal(resolution.hidden,true);
+  await tools.children[0].lastElementChild.onclick();
+  assert.equal(resolution.hidden,false);
+  assert.equal(resolution.lastElementChild.attributes['aria-pressed'],'true');
+  assert.deepEqual(fetch.mock.calls.slice(1).map(call=>call.arguments[0]),
+    ['./bench_65m.json','./hist65/0.json']);
+  assert.deepEqual(dailyPaths,['A']);
+});
+
+test('Spaghetti renders native coverage and dense rollups, including blank metrics and source pills',()=>{
+  const {readFileSync}=require('node:fs');
+  const vm=require('node:vm');
+  const html=readFileSync(require.resolve('../index.html'),'utf8');
+  const script=html.split('<script>').at(-1).split('</script>')[0].replace(/\nload\(\);\s*$/,'');
+  const container={querySelectorAll:()=>[]};
+  const nodes={'#count':{},'#results':container,'#board-toggle':{},'#lone-controls':{},
+    '#copy':{},'#close':{},'#drawer':{},main:{},nav:{}};
+  const snapshot={
+    spaghetti:[{symbol:'A',industry:'Tools',vrs:1.6},{symbol:'OTHER',industry:'Other'}],
+    peer_groups:[{industry:'Tools',group_count:9},{industry:'Other',group_count:5}],
+    confluence:{A:['spaghetti','svr']}
+  };
+  const ctx=vm.createContext({
+    Daily:require('../daily_spaghetti.js'),snapshot,indexFixture,
+    window:{addEventListener(){}},location:{hash:'',href:''},
+    document:{querySelector:selector=>nodes[selector]??null}
+  });
+  vm.runInContext(script+'\ndata=snapshot;index65=indexFixture;active="spaghetti";results();',ctx);
+  assert.match(container.innerHTML,/Tools <span class="pill coverage65">1\/9 · 65m<\/span>/);
+  assert.match(container.innerHTML,/<div>Other<\/div><span>vRS/);
+  assert.match(container.innerHTML,/title="PERP">65m<\/span>/);
+  vm.runInContext('state.only65=true;results();',ctx);
+  assert.equal((container.innerHTML.match(/class="daily-group"/g)??[]).length,1);
+  assert.match(container.innerHTML,/Industrial \(Rollup\).*?>Rollup<\/span>.*?5 · 1 PERP \/ 4 CASH/);
+  const missingRow=container.innerHTML.match(/<tr data-symbol="B">.*?<\/tr>/)[0];
+  assert.match(missingRow,/title="CASH">65m<\/span>/);
+  assert.equal((missingRow.match(/—/g)??[]).length,5);
+  assert.match(container.innerHTML,/data-symbol="A".*?>2x<\/span>/);
+  assert.doesNotMatch(container.innerHTML,/data-symbol="OTHER"/);
+  vm.runInContext('state.stockView="flat";results();',ctx);
+  assert.match(container.innerHTML,/data-symbol="A"/);
+  assert.doesNotMatch(container.innerHTML,/data-symbol="(?:B|OTHER)"/);
+  vm.runInContext('state.stockView="group";state.only65=false;results();',ctx);
+  assert.match(container.innerHTML,/<div>Other<\/div>/);
+});

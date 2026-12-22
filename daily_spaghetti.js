@@ -167,6 +167,42 @@ const Daily = (() => {
     return {feed,series};
   }
 
+  function parse65Index(index){
+    const symbols=index?.symbols,groups=index?.groups65;
+    if(index?.version==null||typeof index.updated_utc!=='string'||
+       index.hot_sessions==null||index.archive_months==null||
+       !symbols||typeof symbols!=='object'||Array.isArray(symbols)||!Array.isArray(groups)||
+       !Object.values(symbols).every(row=>['PERP','CASH'].includes(row?.src)&&
+         Number.isInteger(row.shard)&&row.shard>=0&&row.shard<4)||
+       !groups.every(g=>typeof g?.name==='string'&&typeof g.kind==='string'&&
+         [g.count,g.perp,g.cash].every(n=>Number.isInteger(n)&&n>=0)&&
+         Array.isArray(g.members)&&g.members.every(symbol=>typeof symbol==='string')))return null;
+    return index;
+  }
+
+  let indexRequest;
+  function load65Index(){
+    indexRequest??=fetch('./hist65/index.json?t='+Date.now(),{cache:'no-store'})
+      .then(response=>response.ok?response.json():null)
+      .then(parse65Index).catch(()=>null);
+    return indexRequest;
+  }
+
+  function coverage65(rows,total,index){
+    const covered=rows.filter(row=>Object.hasOwn(index.symbols,row.symbol)).length;
+    return covered?covered+'/'+total+' · 65m':'';
+  }
+
+  function dense65(index,rows,query='',theme=''){
+    const daily=new Map(rows.map(row=>[row.symbol,row]));
+    return index.groups65.filter(group=>group.count>=5).map(group=>({
+      ...group,
+      rows:group.members.filter(symbol=>Object.hasOwn(index.symbols,symbol)&&
+        symbol.includes(query)&&(!theme||daily.get(symbol)?.theme===theme))
+        .map(symbol=>daily.get(symbol)??{symbol})
+    })).filter(group=>group.rows.length);
+  }
+
   function fetch65(path){
     if(!intradayRequests.has(path)){
       const request=fetch(path,{cache:'no-store'}).then(response=>{
@@ -181,10 +217,10 @@ const Daily = (() => {
     return intradayRequests.get(path);
   }
 
-  function align65(symbols,feed,shards){
+  function align65(symbols,feed,shards,shardFor){
     const series=[];
     for(const name of symbols){
-      const shard=shards.get(bucket(name,4)),row=shard?.tickers?.[name];
+      const shard=shards.get(shardFor(name)),row=shard?.tickers?.[name];
       if(!row)continue;
       const indexes=shard.indexes;
       const align=values=>feed.ts.map(ts=>values?.[indexes.get(ts)]??null);
@@ -197,8 +233,9 @@ const Daily = (() => {
     return series;
   }
 
-  async function load65(names){
-    const buckets=[...new Set(names.map(name=>bucket(name,4)))];
+  async function load65(names,symbols){
+    const shardFor=name=>symbols?.[name]?.shard??bucket(name,4);
+    const buckets=[...new Set(names.map(shardFor))];
     const [feed,...shards]=await Promise.all([
       fetch65('./bench_65m.json'),...buckets.map(id=>fetch65('./hist65/'+id+'.json'))
     ]);
@@ -207,7 +244,7 @@ const Daily = (() => {
     const byBucket=new Map(shards.map((shard,i)=>[buckets[i],{
       tickers:shard.tickers,indexes:new Map(shard.ts.map((ts,i)=>[ts,i]))
     }]));
-    return {feed,series:align65(names,feed,byBucket)};
+    return {feed,series:align65(names,feed,byBucket,shardFor)};
   }
 
   function viewport65(bars,candles,series,{start,end},rth,mode,symbol){
@@ -337,7 +374,7 @@ const Daily = (() => {
     };
   }
 
-  function mount(root,title,rows,data,loadExtended,themes=false){
+  function mount(root,title,rows,data,loadExtended,themes=false,symbols65=null){
     const table=document.createElement('div'),tools=document.createElement('div');
     const panel=document.createElement('div'),controls=document.createElement('div');
     table.append(...root.childNodes);
@@ -349,8 +386,8 @@ const Daily = (() => {
     const intraday=document.createElement('div'),intradayControls=document.createElement('div');
     intraday.hidden=intradayControls.hidden=true;
     intradayControls.className='daily-controls';
-    let show=false,resolution='Daily',dailyRequest,dailyEngine,intradayPending,intradayEngine;
-    let selectResolution,coverage;
+    let show=false,resolution=symbols65?'65m':'Daily',dailyRequest,dailyEngine,intradayPending,intradayEngine;
+    let selectResolution,coverage,button65;
     function views(){
       const daily=resolution==='Daily';
       panel.hidden=controls.hidden=!show||!daily;
@@ -373,6 +410,10 @@ const Daily = (() => {
       if(coverage)coverage.hidden=!show||!coverage.textContent;
       views();
       if(!show){dailyEngine?.resetY();intradayEngine?.resetY();return}
+      if(resolution==='65m'){await loadIntraday();return}
+      await showDaily();
+    });
+    async function showDaily(){
       if(dailyEngine)return;
       panel.textContent='Loading daily bars…';
       try{
@@ -381,52 +422,58 @@ const Daily = (() => {
       }catch{
         panel.textContent='Daily history unavailable. Select '+label+' to retry.';
       }
-    });
+    }
     select('Table');
     let resolutionGroup;
     if(!themes){
       root.append(intraday);
-      selectResolution=segment(tools,['Daily','65m'],async value=>{
+      selectResolution=segment(tools,['Daily','65m'],value=>{
+        if(!show)return;
         if(resolution!==value){
           dailyEngine?.resetY();
           intradayEngine?.resetY();
         }
         resolution=value;
         views();
-        if(value!=='65m'||intradayEngine||intradayPending)return;
-        intraday.textContent='Loading 65m bars…';
-        intradayPending=true;
-        try{
-          const [result,daily]=await Promise.all([load65(names),loadDaily().catch(()=>null)]);
-          if(!root.isConnected)return;
-          coverage.textContent='65m · '+result.series.length+'/'+names.length;
-          coverage.hidden=!show;
-          if(!result.series.length){
-            button65.disabled=true;
-            button65.title='No 65m coverage';
-            coverage.title=button65.title;
-            resolution='Daily';
-            views();
-            return;
-          }
-          const fit=dailyEngine?.benchmarkFit() ?? (daily
-            ? autoBenchmark(daily.series,daily.feed.spy_ohlc.map(c=>c?.[3]),(daily.feed.qqq_ohlc??[]).map(c=>c?.[3]),
-              daily.feed.dates,Math.max(0,daily.feed.dates.length-periods['3M']),false)
-            : {symbol:'SPY',reason:'Auto SPY · Insufficient aligned history'});
-          intradayEngine=plot65(intraday,intradayControls,title,result,fit);
-        }catch{
-          intraday.textContent='65m history unavailable. Select 65m to retry.';
-        }finally{intradayPending=false}
+        if(value==='65m')return loadIntraday();
+        return showDaily();
       });
       resolutionGroup=tools.lastElementChild;
       resolutionGroup.classList.add('daily-resolution');
       resolutionGroup.hidden=true;
-      const button65=resolutionGroup.lastElementChild;
+      button65=resolutionGroup.lastElementChild;
       coverage=document.createElement('small');
       coverage.className='intraday-coverage';
       coverage.hidden=true;
       tools.append(coverage);
-      selectResolution('Daily');
+      selectResolution(resolution);
+    }
+    async function loadIntraday(){
+      if(intradayEngine||intradayPending)return;
+      intraday.textContent='Loading 65m bars…';
+      intradayPending=true;
+      try{
+        const [result,daily]=await Promise.all([load65(names,symbols65),symbols65?null:loadDaily().catch(()=>null)]);
+        if(!root.isConnected)return;
+        coverage.textContent='65m · '+result.series.length+'/'+names.length;
+        coverage.hidden=!show;
+        if(!result.series.length){
+          button65.disabled=true;
+          button65.title='No 65m coverage';
+          coverage.title=button65.title;
+          resolution='Daily';
+          views();
+          if(show)return showDaily();
+          return;
+        }
+        const fit=dailyEngine?.benchmarkFit() ?? (daily
+          ? autoBenchmark(daily.series,daily.feed.spy_ohlc.map(c=>c?.[3]),(daily.feed.qqq_ohlc??[]).map(c=>c?.[3]),
+            daily.feed.dates,Math.max(0,daily.feed.dates.length-periods['3M']),false)
+          : {symbol:'SPY',reason:'Auto SPY · Insufficient aligned history'});
+        intradayEngine=plot65(intraday,intradayControls,title,result,fit);
+      }catch{
+        intraday.textContent='65m history unavailable. Select 65m to retry.';
+      }finally{intradayPending=false}
     }
     controls.className='daily-controls';
     tools.append(controls,intradayControls);
@@ -549,6 +596,6 @@ const Daily = (() => {
       initial:periods['3M'],minimum:10,model,header,update});
     return {...engine,benchmarkFit:()=>auto};
   }
-  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65,viewport65,gap65};
+  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,viewport65,gap65};
 })();
 if(typeof module!=='undefined')module.exports=Daily;
