@@ -25,10 +25,10 @@ const Daily = (() => {
     return {sigma,beta};
   }
 
-  function points(prices,market,start,end,mode){
+  function points(prices,market,start,end,mode,visible=prices.slice(start,end+1)){
     const {sigma,beta}=mode==='Raw'?{}:stats(prices,market,start);
     const scale=sigma*Math.sqrt(Math.max(1,end-start));
-    return prices.slice(start,end+1).map((price,i)=>{
+    return visible.map((price,i)=>{
       const raw=change(prices[start],price);
       if(raw===null||mode==='Raw')return raw;
       if(!(sigma>0))return null;
@@ -38,8 +38,73 @@ const Daily = (() => {
     });
   }
 
-  function defaultBenchmark(title,themes=false){
-    return !themes && /semiconductor|software|internet|cloud|cyber|electronic|computer|communication|interactive|biotech|information tech/i.test(title)?'QQQ':'SPY';
+  const logReturn=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&a>0&&b>0
+    ? Math.log(b/a) : null;
+
+  function rSquared(xs,ys){
+    const mean=values=>values.reduce((sum,v)=>sum+v,0)/values.length;
+    const mx=mean(xs),my=mean(ys);
+    let xx=0,yy=0,xy=0;
+    for(let i=0;i<xs.length;i++){
+      const x=xs[i]-mx,y=ys[i]-my;
+      xx+=x*x;
+      yy+=y*y;
+      xy+=x*y;
+    }
+    return xx>0&&yy>0 ? Math.min(1,xy*xy/(xx*yy)) : null;
+  }
+
+  function autoBenchmark(series,spy,qqq,dates,start,themes){
+    if(themes)return {symbol:'SPY',reason:'Auto SPY · Themes default'};
+    const fallback={symbol:'SPY',reason:'Auto SPY · Insufficient aligned history'};
+    if(dates[start]<'2026-09-08'||betaMarket(spy,qqq,start)!==qqq)return fallback;
+    const group=[],sp=[],qq=[];
+    for(let i=start;i>Math.max(0,start-60);i--){
+      const s=logReturn(spy[i-1],spy[i]),q=logReturn(qqq[i-1],qqq[i]);
+      const members=series.map(({prices})=>logReturn(prices[i-1],prices[i])).filter(Number.isFinite);
+      if(s===null||q===null||!members.length)break;
+      group.push(members.reduce((sum,r)=>sum+r,0)/members.length);
+      sp.push(s);
+      qq.push(q);
+    }
+    if(group.length<20)return fallback;
+    const spyR2=rSquared(group,sp),qqqR2=rSquared(group,qq);
+    if(spyR2===null||qqqR2===null)return fallback;
+    const symbol=qqqR2-spyR2>=.05-1e-12?'QQQ':'SPY';
+    const scores=symbol==='QQQ'?[qqqR2,spyR2]:[spyR2,qqqR2];
+    return {symbol,reason:'Auto '+symbol+' · R² '+scores.map(r=>r.toFixed(2)).join(' vs ')};
+  }
+
+  function jumpProfile(prices,dates,reactions,start,end){
+    const history=start<20?[]:prices.slice(start-19,start+1)
+      .map((price,i)=>logReturn(prices[start-20+i],price));
+    let sigma=0;
+    if(history.length===20&&history.every(Number.isFinite)){
+      const mean=history.reduce((sum,r)=>sum+r,0)/20;
+      sigma=Math.sqrt(history.reduce((sum,r)=>sum+(r-mean)**2,0)/19);
+    }
+    let sum=0,max=0,pos=0,neg=0,count=0,removed=0,catalyst=false;
+    const jumps=[];
+    const adjusted=prices.slice(start,end+1).map((price,i)=>{
+      const t=start+i, reaction=reactions?.has(dates[t])??false;
+      catalyst ||= reaction;
+      const r=i>0?logReturn(prices[t-1],price):null;
+      const jump=reaction||(r!==null&&sigma>0&&Math.abs(r)>=2.5*sigma);
+      jumps.push(jump);
+      if(r!==null){
+        sum+=r;
+        max=Math.max(max,Math.abs(r));
+        pos+=Number(r>0);
+        neg+=Number(r<0);
+        count++;
+        if(jump)removed+=r;
+      }
+      return removed===0||!(price>0)?price:price*Math.exp(-removed);
+    });
+    const jumpShare=count>=2?max/Math.max(Math.abs(sum),1e-9):null;
+    const fipID=count>=2?Math.sign(sum)*(neg-pos)/count:null;
+    const badge=catalyst?'PEAD':jumpShare!==null&&jumps.some(Boolean)&&(jumpShare>=.55||fipID>0)?'GAP':null;
+    return {jumps,adjusted,jumpShare,fipID,badge};
   }
 
   function betaMarket(spy,qqq,start){
@@ -92,8 +157,11 @@ const Daily = (() => {
       group.append(b);
     }
     parent.append(group);
-    return active=>{
-      for(const b of group.children)b.setAttribute('aria-pressed',String(b.textContent===active));
+    return (active,reason)=>{
+      for(const b of group.children){
+        b.setAttribute('aria-pressed',String(b.textContent===active));
+        if(reason)b.title=reason;
+      }
     };
   }
 
@@ -117,7 +185,7 @@ const Daily = (() => {
       panel.textContent='Loading daily bars…';
       try{
         const result=await load(rows.map(r=>r.symbol),data,loadExtended);
-        if(root.isConnected)plot(panel,controls,title,result,themes);
+        if(root.isConnected)plot(panel,controls,title,result,themes,data.catalysts);
       }catch{
         benchmark=null;
         panel.textContent='Daily history unavailable. Select '+label+' to retry.';
@@ -128,19 +196,26 @@ const Daily = (() => {
     tools.append(controls);
   }
 
-  function plot(panel,controls,title,{feed,series},themes){
+  function plot(panel,controls,title,{feed,series},themes,catalysts){
     const spy=feed.spy_ohlc.map(c=>c?.[3]);
     const qqq=(feed.qqq_ohlc??[]).map(c=>c?.[3]);
     const giant=!themes&&series.length>24;
-    let symbol=defaultBenchmark(title,themes);
+    const reactions=new Map();
+    for(const {symbol,kind,reaction} of catalysts??[]){
+      if(kind!=='PEAD'&&kind!=='8K')continue;
+      if(!reactions.has(symbol))reactions.set(symbol,new Set());
+      reactions.get(symbol).add(reaction);
+    }
+    let override,auto;
     const chart=document.createElement('div'),legend=document.createElement('div');
     chart.className='prop-plot';
     legend.className='prop-legend';
     panel.replaceChildren(chart,legend);
-    let engine,mode='Raw',pane=true,command,timer,cache;
+    let engine,mode='Raw',pane=true,exGap=false,command,timer,cache;
     const modes=segment(controls,['Raw','Vol','β+Vol'],v=>{mode=v;engine.refresh()});
+    const exclude=segment(controls,['Ex-Gap'],()=>{exGap=!exGap;engine.refresh()});
     const zoom=segment(controls,Object.keys(periods),v=>engine.preset(periods[v]));
-    const choose=segment(controls,['SPY','QQQ'],v=>{symbol=v;engine.refresh()});
+    const choose=segment(controls,['SPY','QQQ'],v=>{override=v;engine.refresh()});
     const candles=segment(controls,['Candles'],()=>{pane=!pane;engine.pane(pane)});
     const fallback=document.createElement('small');
     fallback.textContent='SPY (QQQ '+qqq.filter(Number.isFinite).length+'d)';
@@ -168,18 +243,30 @@ const Daily = (() => {
     for(const {name} of series){
       const b=document.createElement('button');
       b.textContent=name;
+      b.dataset.ticker=name;
+      const warning=document.createElement('span');
+      warning.className='jump-warning';
+      warning.hidden=true;
+      b.append(warning);
       b.onclick=()=>engine.select(name);
       b.onpointerenter=e=>{if(e.pointerType==='mouse')engine.preview(name)};
       b.onpointerleave=()=>engine.preview(null);
       legend.append(b);
     }
     function model({start,end},locked){
-      const key=[mode,symbol,start,end,locked].join('/');
+      if(auto?.start!==start){
+        auto={start,...autoBenchmark(series,spy,qqq,feed.dates,start,themes)};
+      }
+      const symbol=override??auto.symbol;
+      const key=[mode,symbol,start,end,locked,exGap].join('/');
       if(cache?.key!==key){
         const isQQQ=symbol==='QQQ';
         const market=isQQQ&&mode==='β+Vol'?betaMarket(spy,qqq,start):spy;
         fallback.hidden=!(isQQQ&&mode==='β+Vol'&&market===spy);
-        const lines=series.map(({name,prices})=>({name,points:points(prices,market,start,end,mode)}));
+        const lines=series.map(({name,prices})=>{
+          const {jumps,adjusted,jumpShare,badge}=jumpProfile(prices,feed.dates,reactions.get(name),start,end);
+          return {name,jumps,jumpShare,badge,points:points(prices,market,start,end,mode,exGap?adjusted:undefined)};
+        });
         cache={key,benchmark:symbol,history:isQQQ?qqq:spy,unit:mode==='Raw'?'%':'σ',
           bars:feed.dates.slice(start,end+1).map((session_date,i)=>({session_date,slot:i%5})),
           candles:(isQQQ?(feed.qqq_ohlc??[]):feed.spy_ohlc).slice(start,end+1),
@@ -191,19 +278,27 @@ const Daily = (() => {
       if(!line)return [title+' · Daily · '+mode];
       const v=line.points[i];
       const text=!Number.isFinite(v)?'—':mode==='Raw'?(100*v).toFixed(2)+'%':v.toFixed(2)+'σ';
-      return [line.name+' · '+cache.bars[i].session_date+' · '+text];
+      const share=line.jumpShare===null?'':' '+Math.round(line.jumpShare*100)+'%';
+      return [line.name+' · '+cache.bars[i].session_date+' · '+text,line.badge?line.badge+share:null];
     }
     function update({start,end},locked,focus,colors){
       modes(mode);
       zoom(Object.keys(periods).find(k=>periods[k]===end-start+1));
-      choose(symbol);
+      choose(cache.benchmark,override?'Manual '+override+' · '+auto.reason:auto.reason);
+      exclude(exGap?'Ex-Gap':null);
       candles(pane?'Candles':null);
       if(picker)picker.value=locked||'';
       command=anchor(feed.dates[start]);
       copy.textContent='Copy '+command;
       const ranks=[...colors.keys()];
+      const lines=new Map(cache.lines.map(line=>[line.name,line]));
       for(const b of legend.children){
-        const name=b.textContent,color=colors.get(name);
+        const name=b.dataset.ticker,color=colors.get(name),line=lines.get(name);
+        const warning=b.lastElementChild;
+        warning.hidden=!line?.badge;
+        warning.textContent=line?.badge??'';
+        b.title=line?.badge&&line.jumpShare!==null
+          ? line.badge+' · Jump share '+Math.round(line.jumpShare*100)+'%' : line?.badge??'';
         b.hidden=giant&&!colors.has(name)&&name!==locked;
         b.style.order=colors.has(name)?ranks.indexOf(name):ranks.length;
         b.style.color=name===locked?'#91f5ff':color?.startsWith('#')?color:'#9daac0';
@@ -211,9 +306,9 @@ const Daily = (() => {
         b.setAttribute('aria-pressed',String(name===locked));
       }
     }
-    engine=RadarCanvas.mount(chart,{length:spy.length,history:spy,benchmark:symbol,
+    engine=RadarCanvas.mount(chart,{length:spy.length,history:spy,benchmark:'SPY',
       initial:periods['3M'],minimum:10,model,header,update});
   }
-  return {mount,points,bucket,anchor,defaultBenchmark,betaMarket,extremes};
+  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile};
 })();
 if(typeof module!=='undefined')module.exports=Daily;

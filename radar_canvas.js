@@ -216,6 +216,7 @@ const RadarCanvas = (() => {
       const color=l=>l.name===focus?cyan:colors.get(l.name)||middle;
       const weight=l=>l.name===focus?2.2:color(l)===middle?1:1.8;
       for(const line of [...lines].sort((a,b)=>weight(a)-weight(b))){
+        const showJumps=line.jumps&&(focus?line.name===focus:color(line)!==middle);
         ctx.globalAlpha=focus&&line.name!==focus ? .18:1;
         ctx.lineWidth=weight(line);
         ctx.strokeStyle=color(line);
@@ -223,10 +224,22 @@ const RadarCanvas = (() => {
         let pen=false;
         line.points.forEach((v,i)=>{
           if(!Number.isFinite(v)){pen=false;return}
-          if(pen)ctx.lineTo(x(i),y(v));else ctx.moveTo(x(i),y(v));
+          if(pen&&!(showJumps&&line.jumps[i]))ctx.lineTo(x(i),y(v));else ctx.moveTo(x(i),y(v));
           pen=true;
         });
         ctx.stroke();
+        if(showJumps)line.jumps.forEach((jump,i)=>{
+          const v=line.points[i],prev=line.points[i-1];
+          if(!jump||!Number.isFinite(v))return;
+          if(Number.isFinite(prev)){
+            ctx.setLineDash([3,3]);
+            stroke(ctx,x(i-1),y(prev),x(i),y(v),color(line));
+            ctx.setLineDash([]);
+          }
+          ctx.beginPath();
+          ctx.arc(x(i),y(v),3,0,Math.PI*2);
+          ctx.stroke();
+        });
       }
       ctx.lineWidth=ctx.globalAlpha=1;
       drawTicks(ctx,tickLabels);

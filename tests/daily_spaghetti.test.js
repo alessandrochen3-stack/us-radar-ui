@@ -46,11 +46,8 @@ test('31-bar normalization preserves the curve and scales both endpoints',()=>{
   }
 });
 
-test('QQQ defaults and beta history before and after August 10',()=>{
-  const {defaultBenchmark,betaMarket}=require('../daily_spaghetti.js');
-  assert.equal(defaultBenchmark('SOFTWARE - Infrastructure'),'QQQ');
-  assert.equal(defaultBenchmark('Semiconductors',true),'SPY');
-  assert.equal(defaultBenchmark('Banks'),'SPY');
+test('QQQ beta fit requires 20 returns after its first August 10 close',()=>{
+  const {betaMarket}=require('../daily_spaghetti.js');
   const qqq=spy.map((v,i)=>i<57?null:v); // First close on 2026-08-10
   for(const start of [23,56,57,76])assert.equal(betaMarket(spy,qqq,start),spy);
   assert.equal(betaMarket(spy,qqq,77),qqq);
@@ -66,4 +63,62 @@ test('giant groups keep both tails by final value and one optional lock',()=>{
   assert.deepEqual(extremes(lines,'38'),expected);
   assert.deepEqual(extremes(lines,'20'),[...expected,lines[20]]);
   assert.deepEqual(extremes(lines.slice(0,24)),lines.slice(0,24));
+});
+
+const {autoBenchmark,jumpProfile}=require('../daily_spaghetti.js');
+function logPrices(returns){
+  let total=0;
+  return [100,...returns.map(r=>100*Math.exp(total+=r))];
+}
+
+test('group auto selector shares fit dates and requires a 0.05 R² lead',()=>{
+  const signs=pattern=>Array.from({length:20},(_,i)=>pattern[i%4]);
+  const s=signs([1,-1,1,-1]),q=signs([1,1,-1,-1]);
+  const sp=logPrices(s.map(r=>.01*r)),qq=logPrices(q.map(r=>.01*r));
+  const dates=Array(21).fill('2026-09-08');
+  const pick=(qqqR2,start=20,themes=false)=>autoBenchmark(
+    [{prices:logPrices(s.map((r,i)=>.01*(Math.sqrt(1-qqqR2)*r+Math.sqrt(qqqR2)*q[i])))}],
+    sp,qq,dates,start,themes);
+  assert.equal(pick(.5249).symbol,'SPY');
+  assert.equal(pick(.525).symbol,'QQQ');
+  assert.equal(pick(.6,20,true).symbol,'SPY');
+  assert.equal(pick(.6,19).symbol,'SPY');
+  dates[20]='2026-09-04';
+  assert.equal(pick(.6).symbol,'SPY');
+});
+
+const warmup=Array.from({length:20},(_,i)=>i%2?.01:-.01);
+const viewport=(returns,reaction=[])=>{
+  const prices=logPrices([...warmup,...returns]);
+  const dates=prices.map((_,i)=>String(i));
+  return jumpProfile(prices,dates,new Set(reaction),20,prices.length-1);
+};
+
+test('jump share and FIP distinguish GAP, catalyst PEAD and smooth fans',()=>{
+  const gap=viewport([.08,.005,.005]);
+  assert.equal(gap.badge,'GAP');
+  close(gap.jumpShare,.08/.09);
+  close(gap.fipID,-1);
+  const discrete=viewport([.03,.024,.024,-.001,-.001,-.001,-.001]);
+  assert.equal(discrete.badge,'GAP');
+  assert.ok(discrete.jumpShare<.55&&discrete.fipID>0);
+  assert.equal(viewport([.005,.005,.005]).badge,null);
+  const pead=viewport([.005,.005,.005],['22']);
+  assert.equal(pead.badge,'PEAD');
+  assert.deepEqual(pead.jumps,[false,false,true,false]);
+});
+
+test('Ex-Gap removes the jump in each mode and preserves continuation and source closes',()=>{
+  const prices=Object.freeze(logPrices([...warmup,.08,.005,.007]));
+  const market=logPrices([...warmup,.001,.002,.003]);
+  const snapshot=[...prices];
+  const {adjusted,jumps}=jumpProfile(prices,[],null,20,23);
+  assert.deepEqual(jumps,[false,true,false,false]);
+  for(const mode of ['Raw','Vol','β+Vol']){
+    const base=points(prices,market,20,23,mode);
+    const ex=points(prices,market,20,23,mode,adjusted);
+    assert.ok(ex[1]<base[1]&&ex[3]>ex[2]);
+  }
+  close(points(prices,market,20,23,'Raw',adjusted).at(-1),Math.expm1(.012));
+  assert.deepEqual(prices,snapshot);
 });
