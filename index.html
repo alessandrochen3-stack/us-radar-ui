@@ -198,6 +198,9 @@ main:has(.prop-toolbar.chart-mode){max-width:none;padding:0;background:#10141e}
 .daily-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px}
 .daily-tools .stock-views{width:auto;margin:0}
 .daily-controls:not([hidden]){display:contents}
+.daily-tools .daily-resolution[hidden],.daily-tools .intraday-coverage[hidden]{display:none}
+.daily-resolution button:disabled{opacity:.42;cursor:default}
+.daily-tools .intraday-coverage{padding:4px 7px}
 .daily-tools output{font:11px var(--mono);color:var(--teal)}
 .daily-group,.daily-themes,.overview:has(.daily-themes)>.panel{min-width:0}
 .overview:has(.daily-themes .chart-mode){grid-template-columns:minmax(0,1fr)}

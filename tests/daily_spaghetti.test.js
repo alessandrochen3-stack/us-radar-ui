@@ -177,3 +177,61 @@ test('manual zoom preserves midpoint, pan preserves span, and reset recalculates
   assert.equal(yDomain([],panned),panned);
   assert.deepEqual(yDomain(lines,null),auto);
 });
+
+test('65m requests only group shards and caches aligned bars with source and gap metadata',async t=>{
+  const {load65,gap65}=require('../daily_spaghetti.js');
+  const quote={o:[100,100,100],h:[102,102,102],l:[99,99,99],c:[101,101,101]};
+  const feed={ts:[1,2,3],dates:['a','a','a'],spy:quote,qqq:quote};
+  const row={c:[101,102],o:[100,101],src:'PERP',gap_pct:3.4,sigma_1d:.02,beta_spy:1.2,beta_qqq:.8};
+  const responses={
+    './bench_65m.json':feed,
+    './hist65/1.json':{ts:[2,3],tickers:{A:row}},
+    './hist65/2.json':{ts:[1,3],tickers:{B:{...row,src:'CASH',gap_pct:-.5}}}
+  };
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async path=>{
+    requests.push(path);
+    return {ok:path in responses,json:async()=>responses[path]};
+  });
+  assert.equal(bucket('A',4),1);
+  assert.equal(bucket('B',4),2);
+  assert.equal(bucket('E',4),1);
+  const result=await load65(['A','B','E']);
+  assert.deepEqual(requests,Object.keys(responses));
+  assert.deepEqual(result.series.map(row=>[row.name,row.close,row.src,gap65(row)]),[
+    ['A',[null,101,102],'PERP','Gap +3.4%'], ['B',[101,null,102],'CASH','Gap -0.5%']
+  ]);
+  assert.equal(result.series[0].beta_qqq,.8);
+  assert.equal(result.series[0].beta_spy,1.2);
+  assert.equal(result.series[0].sigma_1d,.02);
+  const cached=await load65(['E']);
+  assert.deepEqual(cached.series,[]);
+  assert.equal(requests.length,3);
+});
+
+test('65m RTH and Total use the selected daily beta and one square-root horizon',()=>{
+  const {viewport65}=require('../daily_spaghetti.js');
+  const bars=[{slot:4,session_date:'a'},{slot:5,session_date:'a'},
+    {slot:0,session_date:'b'},{slot:1,session_date:'b'}];
+  const candles=[[100,100,100,100],[100,105,100,105],[120,126,120,126],[126,126,126,126]];
+  const row={name:'A',close:[100,110,132,145.2],open:[100,100,120,132],
+    beta_spy:1.2,beta_qqq:.8,sigma_1d:.02,src:'CASH',gap_pct:3.4};
+  const plot=(rth,mode,symbol)=>viewport65(bars,candles,[row],{start:0,end:3},rth,mode,symbol);
+  const sigma=.02*Math.sqrt(3/6);
+  for(const [rth,asset,market] of [[true,.331,.1025],[false,.452,.26]]){
+    const spy=plot(rth,'β+Vol','SPY').lines[0];
+    const qqq=plot(rth,'β+Vol','QQQ').lines[0];
+    close(spy.points.at(-1),(asset-1.2*market)/sigma);
+    close(qqq.points.at(-1),(asset-.8*market)/sigma);
+    close(plot(rth,'Vol','SPY').lines[0].points.at(-1),asset/sigma);
+    close(plot(rth,'Raw','SPY').lines[0].points.at(-1),asset);
+    assert.deepEqual([spy.src,spy.gap_pct],['CASH',3.4]);
+  }
+});
+
+test('65m chart can zoom to two bars while other charts retain their default minimum',()=>{
+  const {zoom,preset}=require('../radar_canvas.js');
+  assert.deepEqual(zoom(90,40,0,2,2),{start:40,end:41});
+  assert.deepEqual(preset(90,89,2,2),{start:88,end:89});
+  assert.deepEqual(preset(90,89,2),{start:84,end:89});
+});

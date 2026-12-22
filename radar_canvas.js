@@ -3,17 +3,17 @@
 const RadarCanvas = (() => {
   const clamp = (v,min,max) => Math.max(min,Math.min(max,v));
   const paneRatio=v=>Number.isFinite(v)?clamp(v,.20,.60):.32;
-  function bounds(n,left,count) {
-    count=clamp(Math.round(count),Math.min(6,n),n);
+  function bounds(n,left,count,minimum=6) {
+    count=clamp(Math.round(count),Math.min(minimum,n),n);
     const start=clamp(Math.round(left),0,n-count);
     return {start,end:start+count-1};
   }
-  function preset(n,end,count) {
-    return bounds(n,end-count+1,count);
+  function preset(n,end,count,minimum) {
+    return bounds(n,end-count+1,count,minimum);
   }
-  function zoom(n,center,fraction,count) {
-    const size=bounds(n,0,count).end+1;
-    return bounds(n,center-fraction*(size-1),size);
+  function zoom(n,center,fraction,count,minimum) {
+    const size=bounds(n,0,count,minimum).end+1;
+    return bounds(n,center-fraction*(size-1),size,minimum);
   }
   // Input sorted from top to bottom. Backfill after pushing clusters down.
   function spread(positions,top,bottom,gap=14) {
@@ -122,7 +122,7 @@ const RadarCanvas = (() => {
       root.append(canvas);
       return canvas;
     });
-    let range=preset(n,n-1,initial),frame,locked,hover,cursor,layout,manualY,yContext;
+    let range=preset(n,n-1,initial,minimum),frame,locked,hover,cursor,layout,manualY,yContext;
     const hidden=new Set();
     const tools=document.createElement('div'),autoY=document.createElement('button');
     const hiddenMenu=document.createElement('details'),hiddenLabel=document.createElement('summary');
@@ -475,7 +475,7 @@ const RadarCanvas = (() => {
         pointers.set(e.pointerId,p);
         if(pinch){
           const [a,b]=pointers.values();
-          change(zoom(n,pinch.center,fraction((a.x+b.x)/2),Math.max(minimum,pinch.size*pinch.distance/Math.max(1,Math.abs(a.x-b.x)))));
+          change(zoom(n,pinch.center,fraction((a.x+b.x)/2),Math.max(minimum,pinch.size*pinch.distance/Math.max(1,Math.abs(a.x-b.x))),minimum));
           return;
         }
         if(drag.hold)return inspect(p);
@@ -491,9 +491,9 @@ const RadarCanvas = (() => {
         }
         const {start,end,size,handle}=drag;
         const delta=Math.round(handle?dx*n/canvas.clientWidth:-dx/layout.pitch);
-        if(handle==='left')change(preset(n,end,clamp(size-delta,minimum,end+1)));
-        else if(handle==='right')change(bounds(n,start,clamp(size+delta,minimum,n-start)));
-        else change(bounds(n,start+delta,size));
+        if(handle==='left')change(preset(n,end,clamp(size-delta,Math.min(minimum,n),end+1),minimum));
+        else if(handle==='right')change(bounds(n,start,clamp(size+delta,Math.min(minimum,n),n-start),minimum));
+        else change(bounds(n,start+delta,size,minimum));
       };
       function release(e){
         if(!pointers.delete(e.pointerId))return;
@@ -537,14 +537,14 @@ const RadarCanvas = (() => {
         if(e.timeStamp-wheelTime>180 || Math.round(wheelSize)!==count())wheelSize=count();
         wheelTime=e.timeStamp;
         wheelSize=clamp(wheelSize*Math.exp(clamp(delta*.0025,-1.5,1.5)),Math.min(n,minimum),n);
-        change(zoom(n,range.start+f*(count()-1),f,wheelSize));
+        change(zoom(n,range.start+f*(count()-1),f,wheelSize,minimum));
       },{passive:false});
     }
     const observer=new ResizeObserver(()=>root.isConnected?schedule():observer.disconnect());
     observer.observe(root);
     schedule();
     return {select,preview(name){hover=name;schedule()},refresh:clear,resetY,
-      reset(){change(preset(n,n-1,initial))},preset(size){change(preset(n,range.end,size))},
+      reset(){change(preset(n,n-1,initial,minimum))},preset(size){change(preset(n,range.end,size,minimum))},
       pane(show){handle.hidden=lower.hidden=!show;clear()}};
   }
   return {mount,paneRatio,bounds,preset,zoom,spread,rank,badges,ticks,visibleLines,yDomain,dragY};
