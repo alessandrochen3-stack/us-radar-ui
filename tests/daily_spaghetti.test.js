@@ -122,3 +122,58 @@ test('Ex-Gap removes the jump in each mode and preserves continuation and source
   close(points(prices,market,20,23,'Raw',adjusted).at(-1),Math.expm1(.012));
   assert.deepEqual(prices,snapshot);
 });
+
+test('Lone Outliers preserve exported flags by default and append eligible unconfirmed rows',()=>{
+  const {loneOutliers}=require('../daily_spaghetti.js');
+  const groups=Array.from({length:11},(_,i)=>({
+    industry:String(i+1),group_med_vrs:i===0?0:1,group_count:i===10?4:5
+  }));
+  const ignition={idio_vrs:.75,rvol:2,ret_1d:0,industry:'1'};
+  const rows=[
+    {symbol:'ZERO',...ignition}, {symbol:'CONF',lone_outlier:true},
+    {symbol:'SMALL',...ignition,industry:'11',rvol:1,ret_1d:6},
+    {symbol:'RANK10',...ignition,industry:'10'},
+    {symbol:'WEAK',...ignition,idio_vrs:.749},
+    {symbol:'QUIET',...ignition,rvol:1.99,ret_1d:5.99},
+    {symbol:'UNKNOWN',...ignition,industry:'unknown'},
+    {symbol:'PARK',...ignition,parked:true},
+    {symbol:'PARKCONF',lone_outlier:true,parked:true},
+    {symbol:'CONF2',...ignition,lone_outlier:true}
+  ];
+  const defaults=loneOutliers(rows,groups);
+  assert.deepEqual(defaults.rows,rows.filter(r=>r.lone_outlier===true&&!r.parked));
+  assert.equal(defaults.candidateCount,2);
+  assert.equal(defaults.parkedCount,2);
+  const expanded=loneOutliers(rows,groups,{unconfirmed:true});
+  assert.deepEqual(expanded.rows.map(r=>r.symbol),['CONF','CONF2','ZERO','SMALL']);
+  assert.deepEqual(expanded.rows.slice(2).map(r=>[r.unconfirmed,r.smallPeerGroup]),[[true,false],[true,true]]);
+  const parked=loneOutliers(rows,groups,{unconfirmed:true,parked:true});
+  assert.deepEqual(parked.rows.map(r=>r.symbol),['CONF','PARKCONF','CONF2','ZERO','SMALL','PARK']);
+  assert.equal(parked.parkedCount,0);
+});
+
+const {visibleLines,yDomain,dragY,rank}=require('../radar_canvas.js');
+
+test('auto Y and right-edge rankings exclude hidden tickers and keep benchmarks',()=>{
+  const lines=[
+    {name:'BIG',points:[-4,9]}, {name:'MID',points:[null,2]},
+    {name:'SPY',points:[0,1]}, {name:'QQQ',points:[-1,0]}
+  ];
+  const visible=visibleLines(lines,new Set(['BIG','SPY','QQQ']));
+  assert.deepEqual(rank(visible).map(l=>l.name),['MID','SPY','QQQ']);
+  assert.deepEqual(yDomain(visible),{lo:-1,hi:2});
+  assert.deepEqual(yDomain(lines),{lo:-4,hi:9});
+});
+
+test('manual zoom preserves midpoint, pan preserves span, and reset recalculates auto Y',()=>{
+  const lines=[{name:'ONE',points:[-1,3]}];
+  const auto=yDomain(lines);
+  const zoomed=dragY(auto,-50,200,false);
+  close((zoomed.lo+zoomed.hi)/2,1);
+  assert.ok(zoomed.hi-zoomed.lo<4);
+  const panned=dragY(zoomed,50,200,true);
+  close(panned.hi-panned.lo,zoomed.hi-zoomed.lo);
+  assert.ok(panned.lo>zoomed.lo);
+  assert.equal(yDomain([],panned),panned);
+  assert.deepEqual(yDomain(lines,null),auto);
+});

@@ -6,6 +6,24 @@ const Daily = (() => {
   const anchor = date => '/anchor '+date;
   const change = (a,b) => a>0 && b>0 ? b/a-1 : null;
 
+  function loneOutliers(rows,peerGroups,{unconfirmed=false,parked=false}={}){
+    const peers=new Map((peerGroups??[]).map((group,i)=>[group.industry,{group,rank:i+1}]));
+    const confirmed=[],candidates=[];
+    let parkedCount=0;
+    for(const row of rows){
+      const flagged=row.lone_outlier===true;
+      const peer=peers.get(row.industry);
+      if(!flagged&&!(
+        !row.lone_outlier&&row.idio_vrs>=.75&&(row.rvol>=2||row.ret_1d>=6)&&peer&&
+        ((Number.isFinite(peer.group.group_med_vrs)&&peer.group.group_med_vrs<=0)||peer.rank>10)
+      ))continue;
+      if(row.parked&&!parked){parkedCount++;continue}
+      if(flagged)confirmed.push(row);
+      else candidates.push({...row,unconfirmed:true,smallPeerGroup:peer.group.group_count<5});
+    }
+    return {rows:unconfirmed?confirmed.concat(candidates):confirmed,candidateCount:candidates.length,parkedCount};
+  }
+
   function stats(prices,market,start){
     const end=Math.max(20,start);
     const returns=series=>Array.from({length:20},(_,i)=>{
@@ -173,19 +191,20 @@ const Daily = (() => {
     panel.hidden=controls.hidden=true;
     root.append(tools,table,panel);
     const label=themes?'Spaghetti':'Chart';
-    let pending=false;
+    let pending=false,engine;
     const select=segment(tools,['Table',label],async value=>{
       select(value);
       const show=value===label;
       tools.classList.toggle('chart-mode',show);
       table.hidden=show;
       panel.hidden=controls.hidden=!show;
+      if(!show)engine?.resetY();
       if(!show||pending||panel.querySelector('canvas'))return;
       pending=true;
       panel.textContent='Loading daily bars…';
       try{
         const result=await load(rows.map(r=>r.symbol),data,loadExtended);
-        if(root.isConnected)plot(panel,controls,title,result,themes,data.catalysts);
+        if(root.isConnected)engine=plot(panel,controls,title,result,themes,data.catalysts);
       }catch{
         benchmark=null;
         panel.textContent='Daily history unavailable. Select '+label+' to retry.';
@@ -212,10 +231,10 @@ const Daily = (() => {
     legend.className='prop-legend';
     panel.replaceChildren(chart,legend);
     let engine,mode='Raw',pane=true,exGap=false,command,timer,cache;
-    const modes=segment(controls,['Raw','Vol','β+Vol'],v=>{mode=v;engine.refresh()});
-    const exclude=segment(controls,['Ex-Gap'],()=>{exGap=!exGap;engine.refresh()});
+    const modes=segment(controls,['Raw','Vol','β+Vol'],v=>{if(mode!==v){mode=v;engine.resetY()}});
+    const exclude=segment(controls,['Ex-Gap'],()=>{exGap=!exGap;engine.resetY()});
     const zoom=segment(controls,Object.keys(periods),v=>engine.preset(periods[v]));
-    const choose=segment(controls,['SPY','QQQ'],v=>{override=v;engine.refresh()});
+    const choose=segment(controls,['SPY','QQQ'],v=>{if(override!==v){override=v;engine.resetY()}});
     const candles=segment(controls,['Candles'],()=>{pane=!pane;engine.pane(pane)});
     const fallback=document.createElement('small');
     fallback.textContent='SPY (QQQ '+qqq.filter(Number.isFinite).length+'d)';
@@ -253,17 +272,17 @@ const Daily = (() => {
       b.onpointerleave=()=>engine.preview(null);
       legend.append(b);
     }
-    function model({start,end},locked){
+    function model({start,end},locked,hidden){
       if(auto?.start!==start){
         auto={start,...autoBenchmark(series,spy,qqq,feed.dates,start,themes)};
       }
       const symbol=override??auto.symbol;
-      const key=[mode,symbol,start,end,locked,exGap].join('/');
+      const key=[mode,symbol,start,end,locked,exGap,...hidden].join('/');
       if(cache?.key!==key){
         const isQQQ=symbol==='QQQ';
         const market=isQQQ&&mode==='β+Vol'?betaMarket(spy,qqq,start):spy;
         fallback.hidden=!(isQQQ&&mode==='β+Vol'&&market===spy);
-        const lines=series.map(({name,prices})=>{
+        const lines=series.filter(({name})=>!hidden.has(name)).map(({name,prices})=>{
           const {jumps,adjusted,jumpShare,badge}=jumpProfile(prices,feed.dates,reactions.get(name),start,end);
           return {name,jumps,jumpShare,badge,points:points(prices,market,start,end,mode,exGap?adjusted:undefined)};
         });
@@ -281,13 +300,16 @@ const Daily = (() => {
       const share=line.jumpShare===null?'':' '+Math.round(line.jumpShare*100)+'%';
       return [line.name+' · '+cache.bars[i].session_date+' · '+text,line.badge?line.badge+share:null];
     }
-    function update({start,end},locked,focus,colors){
+    function update({start,end},locked,focus,colors,hidden){
       modes(mode);
       zoom(Object.keys(periods).find(k=>periods[k]===end-start+1));
       choose(cache.benchmark,override?'Manual '+override+' · '+auto.reason:auto.reason);
       exclude(exGap?'Ex-Gap':null);
       candles(pane?'Candles':null);
-      if(picker)picker.value=locked||'';
+      if(picker){
+        picker.value=locked||'';
+        for(const option of picker.options)option.disabled=hidden.has(option.value);
+      }
       command=anchor(feed.dates[start]);
       copy.textContent='Copy '+command;
       const ranks=[...colors.keys()];
@@ -299,7 +321,7 @@ const Daily = (() => {
         warning.textContent=line?.badge??'';
         b.title=line?.badge&&line.jumpShare!==null
           ? line.badge+' · Jump share '+Math.round(line.jumpShare*100)+'%' : line?.badge??'';
-        b.hidden=giant&&!colors.has(name)&&name!==locked;
+        b.hidden=hidden.has(name)||(giant&&!colors.has(name)&&name!==locked);
         b.style.order=colors.has(name)?ranks.indexOf(name):ranks.length;
         b.style.color=name===locked?'#91f5ff':color?.startsWith('#')?color:'#9daac0';
         b.style.opacity=focus&&focus!==name?'.5':'1';
@@ -308,7 +330,8 @@ const Daily = (() => {
     }
     engine=RadarCanvas.mount(chart,{length:spy.length,history:spy,benchmark:'SPY',
       initial:periods['3M'],minimum:10,model,header,update});
+    return engine;
   }
-  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile};
+  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers};
 })();
 if(typeof module!=='undefined')module.exports=Daily;
