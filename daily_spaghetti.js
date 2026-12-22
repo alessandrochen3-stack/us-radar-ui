@@ -146,23 +146,29 @@ const Daily = (() => {
   }
 
   let benchmark;
-  async function load(names,data,loadExtended){
+  async function loadDailyBenchmark(data){
     const key=data.trade_date+'-'+data.source_commit;
     if(benchmark?.key!==key){
       benchmark={key,request:fetch('./bench_daily.json?t='+encodeURIComponent(key),{cache:'no-store'})
         .then(r=>r.ok?r.json():null)};
     }
-    const [feed,...shards]=await Promise.all([benchmark.request,...names.map(loadExtended)]);
+    const feed=await benchmark.request;
     if(feed?.trade_date!==data.trade_date||feed.source_commit!==data.source_commit||
        feed.dates.length!==150||feed.dates.at(-1)!==data.trade_date||feed.spy_ohlc.length!==150)
       throw Error('Benchmark unavailable');
-    const series=names.map((name,i)=>{
+    return feed;
+  }
+
+  async function load(names,data,loadExtended,allowMissing=false){
+    const [feed,...shards]=await Promise.all([loadDailyBenchmark(data),...names.map(loadExtended)]);
+    const series=names.flatMap((name,i)=>{
       const shard=shards[i];
+      if(allowMissing&&!shard?.tickers?.[name]?.c)return [];
       if(!shard||shard.dates.length!==150||!shard.dates.every((d,j)=>d===feed.dates[j]))
         throw Error('Daily history unavailable');
       const prices=shard.tickers[name]?.c;
       if(prices?.length!==150)throw Error('Missing daily closes');
-      return {name,prices};
+      return [{name,prices}];
     });
     return {feed,series};
   }
@@ -170,7 +176,7 @@ const Daily = (() => {
   function parse65Index(index){
     const symbols=index?.symbols,groups=index?.groups65;
     if(index?.version==null||typeof index.updated_utc!=='string'||
-       index.hot_sessions==null||index.archive_months==null||
+       index.hot_sessions==null||!Array.isArray(index.archive_months)||
        !symbols||typeof symbols!=='object'||Array.isArray(symbols)||!Array.isArray(groups)||
        !Object.values(symbols).every(row=>['PERP','CASH'].includes(row?.src)&&
          Number.isInteger(row.shard)&&row.shard>=0&&row.shard<4)||
@@ -247,6 +253,104 @@ const Daily = (() => {
     return {feed,series:align65(names,feed,byBucket,shardFor)};
   }
 
+  function archiveMonths65(index,{from,to},hotFirst){
+    if(hotFirst&&from>=hotFirst)return [];
+    return [...new Set(index?.archive_months??[])].filter(month=>{
+      if(!/^\d{4}-\d{2}$/.test(month)||month<from.slice(0,7)||month>to.slice(0,7)||
+         (hotFirst&&month>hotFirst.slice(0,7)))return false;
+      const meta=index.archive_meta?.[month];
+      return (!meta?.first_date||(meta.first_date<=to&&(!hotFirst||meta.first_date<hotFirst)))&&
+        (!meta?.last_date||meta.last_date>=from);
+    }).sort();
+  }
+
+  function archiveStart65(index){
+    const first=index?.archive_meta?.first_date;
+    if(typeof first==='string')return first;
+    return index?.archive_months?.map(month=>index.archive_meta?.[month]?.first_date)
+      .filter(Boolean).sort()[0]??(index?.archive_months?.length?[...index.archive_months].sort()[0]+'-01':null);
+  }
+
+  function factor65(row,date){
+    const factors=row.factorHistory?.findLast(entry=>entry.date<=date);
+    if(factors)return factors;
+    if(row.hotFirst&&date<row.hotFirst)return {};
+    return row;
+  }
+
+  function stitch65(hot,archives,names,{from,to},symbols){
+    const frames=new Map(),assets=new Map(names.map(name=>[name,{bars:new Map(),factors:new Map()}]));
+    const columns=['o','h','l','c'];
+    function addFeed(feed){
+      feed.ts.forEach((ts,i)=>{
+        const date=feed.dates[i];
+        if(date>=from&&date<=to)frames.set(ts,{date,feed,i});
+      });
+    }
+    for(const {stocks,bench} of archives){
+      addFeed(bench);
+      for(const [name,asset] of assets){
+        const row=stocks.series[name];
+        if(!row)continue;
+        stocks.ts.forEach((ts,i)=>{
+          const date=stocks.dates[i];
+          if(date<from||date>to)return;
+          const o1=row.o1?.[date]??null,gaps=row.gaps?.[date]??null;
+          asset.bars.set(ts,{close:row.c?.[i]??null,open:o1,o1,gaps});
+        });
+        stocks.factor_dates.forEach((date,i)=>{
+          const quote=row.factors?.[i];
+          if(Array.isArray(quote))asset.factors.set(date,{
+            date,sigma_1d:quote[0],beta_spy:quote[1],beta_qqq:quote[2]
+          });
+        });
+      }
+    }
+    addFeed(hot.feed);
+    const hotRows=new Map(hot.series.map(row=>[row.name,row]));
+    const hotIndexes=new Map(hot.feed.ts.map((ts,i)=>[ts,i]));
+    const ts=[...frames.keys()].sort((a,b)=>a-b);
+    const dates=ts.map(time=>frames.get(time).date);
+    function quote(symbol){
+      return Object.fromEntries(columns.map(key=>[key,ts.map(time=>{
+        const {feed,i}=frames.get(time),row=feed[symbol]??feed[symbol.toUpperCase()];
+        return row?.[key]?.[i]??null;
+      })]));
+    }
+    const series=[];
+    for(const [name,asset] of assets){
+      const live=hotRows.get(name);
+      const aligned=ts.map(time=>{
+        const i=hotIndexes.get(time);
+        if(live&&i!==undefined)return {close:live.close[i],open:live.open[i],o1:live.o1?.[i],gaps:live.gaps?.[i]};
+        return asset.bars.get(time);
+      });
+      const close=aligned.map(bar=>bar?.close??null);
+      if(!close.some(value=>value>0))continue;
+      series.push({...live,name,close,open:aligned.map(bar=>bar?.open??null),
+        o1:aligned.map(bar=>bar?.o1??null),gaps:aligned.map(bar=>bar?.gaps??null),
+        src:live?.src??symbols?.[name]?.src,hotFirst:hot.feed.dates[0],
+        factorHistory:[...asset.factors.values()].sort((a,b)=>a.date.localeCompare(b.date))
+      });
+    }
+    return {feed:{ts,dates,spy:quote('spy'),qqq:quote('qqq')},series};
+  }
+
+  async function load65Range(hot,names,index,window){
+    const months=archiveMonths65(index,window,hot.feed.dates[0]);
+    const archives=await Promise.all(months.map(async month=>{
+      const [stocks,bench]=await Promise.all([
+        fetch65('./hist65_arch/'+month+'.json'),fetch65('./bench_65m_arch/'+month+'.json')
+      ]);
+      if(!Array.isArray(stocks.ts)||stocks.dates?.length!==stocks.ts.length||!stocks.series||
+         !Array.isArray(stocks.factor_dates)||!Array.isArray(bench.ts)||
+         bench.dates?.length!==bench.ts.length||!bench.SPY||!bench.QQQ)
+        throw Error('65m archive unavailable');
+      return {stocks,bench};
+    }));
+    return stitch65(hot,archives,names,window,index?.symbols);
+  }
+
   function viewport65(bars,candles,series,{start,end},rth,mode,symbol){
     const window=bars.slice(start,end+1),quotes=candles.slice(start,end+1);
     const horizon=Math.sqrt(Math.max(1,end-start)/6);
@@ -259,16 +363,17 @@ const Daily = (() => {
       if(mode==='β+Vol'&&!markets.has(first)){
         markets.set(first,intradayReturns(usable,quotesFromFirst.map(c=>c?.[0]),quotesFromFirst.map(c=>c?.[3]),rth));
       }
-      const beta=symbol==='QQQ'?row.beta_qqq:row.beta_spy;
+      const factors=factor65(row,window[0].session_date);
+      const beta=symbol==='QQQ'?factors.beta_qqq:factors.beta_spy;
       const points=returns.map((value,i)=>{
         if(!Number.isFinite(value)||mode==='Raw')return value;
-        if(!(row.sigma_1d>0))return null;
+        if(!(factors.sigma_1d>0))return null;
         if(mode==='β+Vol'){
           const market=markets.get(first)[i];
           if(!Number.isFinite(market)||!Number.isFinite(beta))return null;
           value-=beta*market;
         }
-        return value/(row.sigma_1d*horizon);
+        return value/(factors.sigma_1d*horizon);
       });
       return {...row,points:Array(first).fill(null).concat(points)};
     });
@@ -281,40 +386,166 @@ const Daily = (() => {
     timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
   });
 
-  function plot65(panel,controls,title,{feed,series},fit){
+  const hotPresets={'3D':18,'5D':30,'10D':60,'15D':90};
+  const max65Sessions=45;
+
+  function range65(dates,{from,to},inspect=false){
+    const sessions=[...new Set(dates.filter(date=>date>=from&&date<=to))];
+    if(sessions.length<=max65Sessions)return {from,to,mode:'65m'};
+    if(inspect)return {from:sessions.at(-max65Sessions),to,mode:'65m',clamped:true};
+    return {from,to,mode:'Daily'};
+  }
+
+  function shiftMonth(month,step){
+    const [year,number]=month.split('-').map(Number);
+    return new Date(Date.UTC(year,number-1+step,1)).toISOString().slice(0,7);
+  }
+
+  function monthsBack(date,months){
+    const month=shiftMonth(date.slice(0,7),-months);
+    const [year,number]=month.split('-').map(Number);
+    const last=new Date(Date.UTC(year,number,0)).getUTCDate();
+    return month+'-'+String(Math.min(last,Number(date.slice(8)))).padStart(2,'0');
+  }
+
+  function datePicker65(parent,bounds,onApply,onReset){
+    const trigger=document.createElement('button'),calendar=document.createElement('dialog');
+    trigger.className='range65-trigger';
+    trigger.setAttribute('aria-haspopup','dialog');
+    trigger.setAttribute('aria-label','65m date range');
+    calendar.className='range65-calendar';
+    calendar.setAttribute('aria-label','65m date range (ET)');
+    parent.append(trigger,calendar);
+    let current,from,to,month,edge;
+    function button(parent,text,click){
+      const b=document.createElement('button');
+      b.type='button';
+      b.textContent=text;
+      b.onclick=click;
+      parent.append(b);
+      return b;
+    }
+    function draw(focusDate){
+      calendar.replaceChildren();
+      const boundsNow=bounds();
+      const edges=document.createElement('div'),navigation=document.createElement('div');
+      edges.className=navigation.className='flex';
+      calendar.append(edges,navigation);
+      for(const field of ['From','To']){
+        const selected=field==='From'?from:to;
+        const b=button(edges,field+' '+selected,()=>{edge=field;month=selected.slice(0,7);draw()});
+        b.setAttribute('aria-pressed',String(edge===field));
+      }
+      const prev=button(navigation,'‹',()=>{month=shiftMonth(month,-1);draw()});
+      prev.setAttribute('aria-label','Previous month');
+      prev.disabled=month<=boundsNow.from.slice(0,7);
+      const caption=document.createElement('strong');
+      caption.textContent=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'})
+        .format(new Date(month+'-01T00:00:00Z'));
+      navigation.append(caption);
+      const next=button(navigation,'›',()=>{month=shiftMonth(month,1);draw()});
+      next.setAttribute('aria-label','Next month');
+      next.disabled=month>=boundsNow.to.slice(0,7);
+      const grid=document.createElement('div');
+      grid.className='range65-grid';
+      calendar.append(grid);
+      for(const label of ['Su','Mo','Tu','We','Th','Fr','Sa']){
+        const day=document.createElement('span');
+        day.className='small';
+        day.textContent=label;
+        grid.append(day);
+      }
+      const first=new Date(month+'-01T00:00:00Z');
+      for(let i=0;i<first.getUTCDay();i++)grid.append(document.createElement('span'));
+      const days=new Date(shiftMonth(month,1)+'-01T00:00:00Z');
+      days.setUTCDate(0);
+      for(let day=1;day<=days.getUTCDate();day++){
+        const date=month+'-'+String(day).padStart(2,'0');
+        const b=button(grid,day,()=>{
+          if(edge==='From'){from=date;if(from>to)to=from;edge='To'}
+          else{to=date;if(to<from)from=to}
+          draw(date);
+        });
+        b.dataset.date=date;
+        b.setAttribute('aria-label',date);
+        if(date>=from&&date<=to)b.dataset.inRange='';
+        b.setAttribute('aria-pressed',String(date===from||date===to));
+        b.disabled=date<boundsNow.from||date>boundsNow.to;
+      }
+      const actions=document.createElement('div');
+      actions.className='flex range65-actions';
+      calendar.append(actions);
+      button(actions,'Reset (15D)',()=>{calendar.close();onReset()});
+      button(actions,'Apply',()=>{calendar.close();onApply({from,to})});
+      if(focusDate)grid.querySelector('[data-date="'+focusDate+'"]')?.focus({preventScroll:true});
+    }
+    function position(){
+      const rect=trigger.getBoundingClientRect();
+      calendar.style.left=Math.max(8,Math.min(rect.left,innerWidth-calendar.offsetWidth-8))+'px';
+      calendar.style.maxHeight=Math.max(1,rect.top-14)+'px';
+      calendar.style.bottom=Math.ceil(innerHeight-rect.top+6)+'px';
+    }
+    trigger.onclick=()=>{
+      if(!current)return;
+      ({from,to}=current);
+      edge='From';
+      month=from.slice(0,7);
+      draw();
+      if(trigger.getBoundingClientRect().top<360)trigger.scrollIntoView({block:'end'});
+      calendar.showModal();
+      position();
+    };
+    calendar.onclick=e=>{
+      if(e.target!==calendar)return;
+      const rect=calendar.getBoundingClientRect();
+      if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)calendar.close();
+    };
+    return range=>{
+      current=range;
+      trigger.textContent=range.from+' – '+range.to;
+    };
+  }
+
+  function plot65(panel,controls,title,initial,fit,dates){
     const chart=document.createElement('div'),legend=document.createElement('div');
     chart.className='prop-plot';
     legend.className='prop-legend';
     panel.replaceChildren(chart,legend);
-    const bars=feed.ts.map((ts,i)=>{
-      const time=intradayTime.format(ts*1000),session_date=feed.dates[i];
-      const [hour,minute]=time.split(':').map(Number);
-      return {ts:session_date+' '+time,session_date,slot:Math.floor((hour*60+minute-570)/65)};
-    });
-    const quotes=Object.fromEntries(['SPY','QQQ'].map(symbol=>{
-      const {o,h,l,c}=feed[symbol.toLowerCase()];
-      return [symbol,bars.map((_,i)=>[o[i],h[i],l[i],c[i]])];
-    }));
-    const history=Object.fromEntries(Object.entries(quotes).map(([name,values])=>[name,values.map(c=>c[3])]));
-    const presets={'3D':18,'5D':30,'10D':60,'15D':90};
     let engine,view,key,symbol=fit.symbol,rth=true,mode='β+Vol',manual=false;
+    let bars,quotes,history,series;
     const returns=segment(controls,['RTH-Only','Total'],value=>{rth=value==='RTH-Only';engine.resetY()});
     const modes=segment(controls,['Raw','Vol','β+Vol'],value=>{mode=value;engine.resetY()});
-    const zoom=segment(controls,Object.keys(presets),value=>engine.preset(presets[value]));
+    const zoom=segment(controls,[...Object.keys(hotPresets),...(dates.archive?['1M','3M']:[])],dates.preset);
+    const setDates=datePicker65(controls,dates.bounds,dates.apply,()=>dates.preset('15D'));
     const choose=segment(controls,['SPY','QQQ'],value=>{symbol=value;manual=true;engine.resetY()});
 
-    for(const row of series){
-      const button=document.createElement('button'),source=document.createElement('span');
-      button.dataset.ticker=row.name;
-      source.className='jump-warning';
-      source.textContent=row.src??'';
-      source.hidden=!row.src;
-      const gap=gap65(row);
-      button.append(row.name,source,...(gap?[' · '+gap]:[]));
-      button.onclick=()=>engine.select(row.name);
-      button.onpointerenter=e=>{if(e.pointerType==='mouse')engine.preview(row.name)};
-      button.onpointerleave=()=>engine.preview(null);
-      legend.append(button);
+    function setSeries({feed,series:rows}){
+      key=null;
+      series=rows;
+      bars=feed.ts.map((ts,i)=>{
+        const time=intradayTime.format(ts*1000),session_date=feed.dates[i];
+        const [hour,minute]=time.split(':').map(Number);
+        return {ts:session_date+' '+time,session_date,slot:Math.floor((hour*60+minute-570)/65)};
+      });
+      quotes=Object.fromEntries(['SPY','QQQ'].map(name=>{
+        const {o,h,l,c}=feed[name.toLowerCase()];
+        return [name,bars.map((_,i)=>[o[i],h[i],l[i],c[i]])];
+      }));
+      history=Object.fromEntries(Object.entries(quotes).map(([name,values])=>[name,values.map(c=>c[3])]));
+      legend.replaceChildren();
+      for(const row of series){
+        const button=document.createElement('button'),source=document.createElement('span');
+        button.dataset.ticker=row.name;
+        source.className='jump-warning';
+        source.textContent=row.src??'';
+        source.hidden=!row.src;
+        const gap=gap65(row);
+        button.append(row.name,source,...(gap?[' · '+gap]:[]));
+        button.onclick=()=>engine.select(row.name);
+        button.onpointerenter=e=>{if(e.pointerType==='mouse')engine.preview(row.name)};
+        button.onpointerleave=()=>engine.preview(null);
+        legend.append(button);
+      }
     }
 
     function model(range,locked,hidden){
@@ -337,7 +568,9 @@ const Daily = (() => {
       const count=end-start+1;
       returns(rth?'RTH-Only':'Total');
       modes(mode);
-      zoom(Object.keys(presets).find(p=>Math.min(presets[p],bars.length)===count));
+      zoom(start===0&&end===bars.length-1&&dates.selected || Object.keys(hotPresets)
+        .find(p=>Math.min(hotPresets[p],bars.length)===count));
+      setDates({from:bars[start].session_date,to:bars[end].session_date});
       choose(symbol,(manual?'Manual '+symbol+' · ':'')+fit.reason);
       const ranks=[...colors.keys()];
       const shown=new Set(view.lines.map(row=>row.name));
@@ -351,9 +584,14 @@ const Daily = (() => {
         button.setAttribute('aria-pressed',String(name===locked));
       }
     }
+    setSeries(initial);
     engine=RadarCanvas.mount(chart,{length:bars.length,model,update,header,
-      history:history[symbol],benchmark:symbol,minimum:2});
-    return engine;
+      history:history[symbol],benchmark:symbol,minimum:2,initial:hotPresets['15D']});
+    return {...engine,showRange(result,start,end,resetModes=false){
+      if(resetModes){rth=true;mode='β+Vol'}
+      setSeries(result);
+      engine.setRange(start,end,bars.length);
+    }};
   }
 
   function segment(parent,labels,choose){
@@ -374,7 +612,7 @@ const Daily = (() => {
     };
   }
 
-  function mount(root,title,rows,data,loadExtended,themes=false,symbols65=null){
+  function mount(root,title,rows,data,loadExtended,themes=false,index65=null,dense=false){
     const table=document.createElement('div'),tools=document.createElement('div');
     const panel=document.createElement('div'),controls=document.createElement('div');
     table.append(...root.childNodes);
@@ -386,8 +624,46 @@ const Daily = (() => {
     const intraday=document.createElement('div'),intradayControls=document.createElement('div');
     intraday.hidden=intradayControls.hidden=true;
     intradayControls.className='daily-controls';
-    let show=false,resolution=symbols65?'65m':'Daily',dailyRequest,dailyEngine,intradayPending,intradayEngine;
-    let selectResolution,coverage,button65;
+    const covered=names.filter(name=>Object.hasOwn(index65?.symbols??{},name));
+    const intradayNames=index65&&covered.length?covered:names;
+    const archive=Boolean(index65?.archive_months?.length);
+    const archiveFirst=archiveStart65(index65);
+    const status=document.createElement('small');
+    status.className='range65-status';
+    status.hidden=true;
+    let show=false,resolution=dense?'65m':'Daily',dailyRequest,dailyEngine,intradayRequest,intradayEngine,hot;
+    let selectResolution,coverage,button65,pendingRange=0;
+    function notice(text=''){
+      status.textContent=text;
+      status.hidden=!show||!text;
+    }
+    function bounds65(){
+      const from=hot.feed.dates[0];
+      return {from:archiveFirst&&archiveFirst<from?archiveFirst:from,to:hot.feed.dates.at(-1)};
+    }
+    const dates={
+      archive,bounds:bounds65,selected:null,apply:window=>requestRange(window),
+      preset(label){
+        if(hotPresets[label]){
+          pendingRange++;
+          notice();
+          dates.selected=label;
+          intradayEngine.showRange(hot,Math.max(0,hot.feed.ts.length-hotPresets[label]),hot.feed.ts.length-1);
+        }else{
+          const {from,to}=bounds65();
+          requestRange({from:[from,monthsBack(to,label==='1M'?1:3)].sort().at(-1),to},{label});
+        }
+      }
+    };
+    const inspect=covered.length?{
+      overlaps({from,to},dailyDates){
+        const first=hot?.feed.dates[0]??dailyDates.at(-(index65.hot_sessions||15));
+        const latest=hot?.feed.dates.at(-1)??dailyDates.at(-1);
+        return (from<=latest&&to>=first)||(archiveFirst&&to>=archiveFirst&&
+          archiveMonths65(index65,{from,to}).length>0);
+      },
+      open(window,dailyDates){return requestRange(window,{inspect:true,dailyDates})}
+    }:null;
     function views(){
       const daily=resolution==='Daily';
       panel.hidden=controls.hidden=!show||!daily;
@@ -395,7 +671,7 @@ const Daily = (() => {
       selectResolution?.(resolution);
     }
     function loadDaily(){
-      dailyRequest??=load(names,data,loadExtended).catch(error=>{
+      dailyRequest??=load(names,data,loadExtended,dense).catch(error=>{
         benchmark=null;
         dailyRequest=null;
         throw error;
@@ -409,7 +685,7 @@ const Daily = (() => {
       if(resolutionGroup)resolutionGroup.hidden=!show;
       if(coverage)coverage.hidden=!show||!coverage.textContent;
       views();
-      if(!show){dailyEngine?.resetY();intradayEngine?.resetY();return}
+      if(!show){pendingRange++;notice();dailyEngine?.resetY();intradayEngine?.resetY();return}
       if(resolution==='65m'){await loadIntraday();return}
       await showDaily();
     });
@@ -418,7 +694,7 @@ const Daily = (() => {
       panel.textContent='Loading daily bars…';
       try{
         const result=await loadDaily();
-        if(root.isConnected&&!dailyEngine)dailyEngine=plot(panel,controls,title,result,themes,data.catalysts);
+        if(root.isConnected&&!dailyEngine)dailyEngine=plot(panel,controls,title,result,themes,data.catalysts,inspect);
       }catch{
         panel.textContent='Daily history unavailable. Select '+label+' to retry.';
       }
@@ -429,6 +705,8 @@ const Daily = (() => {
       root.append(intraday);
       selectResolution=segment(tools,['Daily','65m'],value=>{
         if(!show)return;
+        pendingRange++;
+        notice();
         if(resolution!==value){
           dailyEngine?.resetY();
           intradayEngine?.resetY();
@@ -445,15 +723,21 @@ const Daily = (() => {
       coverage=document.createElement('small');
       coverage.className='intraday-coverage';
       coverage.hidden=true;
-      tools.append(coverage);
+      tools.append(coverage,status);
       selectResolution(resolution);
     }
-    async function loadIntraday(){
-      if(intradayEngine||intradayPending)return;
+    function loadIntraday(){
+      intradayRequest??=buildIntraday().finally(()=>{
+        if(!intradayEngine)intradayRequest=null;
+      });
+      return intradayRequest;
+    }
+    async function buildIntraday(){
       intraday.textContent='Loading 65m bars…';
-      intradayPending=true;
       try{
-        const [result,daily]=await Promise.all([load65(names,symbols65),symbols65?null:loadDaily().catch(()=>null)]);
+        const [result,daily]=await Promise.all([
+          load65(intradayNames,index65?.symbols),dense?null:loadDaily().catch(()=>null)
+        ]);
         if(!root.isConnected)return;
         coverage.textContent='65m · '+result.series.length+'/'+names.length;
         coverage.hidden=!show;
@@ -470,16 +754,61 @@ const Daily = (() => {
           ? autoBenchmark(daily.series,daily.feed.spy_ohlc.map(c=>c?.[3]),(daily.feed.qqq_ohlc??[]).map(c=>c?.[3]),
             daily.feed.dates,Math.max(0,daily.feed.dates.length-periods['3M']),false)
           : {symbol:'SPY',reason:'Auto SPY · Insufficient aligned history'});
-        intradayEngine=plot65(intraday,intradayControls,title,result,fit);
+        hot=result;
+        intradayEngine=plot65(intraday,intradayControls,title,result,fit,dates);
       }catch{
         intraday.textContent='65m history unavailable. Select 65m to retry.';
-      }finally{intradayPending=false}
+      }
+    }
+
+    async function requestRange(window,options={}){
+      const request=++pendingRange;
+      notice('Loading 65m range…');
+      const current=()=>request===pendingRange&&root.isConnected&&show;
+      try{
+        await loadIntraday();
+        if(!current())return;
+        if(!hot)throw Error('Missing 65m history');
+        const requested=options.inspect?range65(options.dailyDates,window,true):window;
+        const elapsed=Date.parse(requested.to)-Date.parse(requested.from);
+        const daily=elapsed>=max65Sessions*86400000&&!options.inspect
+          ? await loadDailyBenchmark(data).catch(()=>null):null;
+        if(!current())return;
+        const knownDates=[...(daily?.dates??[]),...hot.feed.dates];
+        const dailyRange=range65(knownDates,requested);
+        const result=dailyRange?.mode==='Daily'?null:await load65Range(hot,intradayNames,index65,requested);
+        if(!current())return;
+        const range=result
+          ? range65(options.inspect?result.feed.dates:knownDates.concat(result.feed.dates),requested,options.inspect)
+          : dailyRange;
+        if(range.mode==='Daily'){
+          await showDaily();
+          if(!current())return;
+          if(!dailyEngine?.showDates(range))throw Error('Daily range unavailable');
+          resolution='Daily';
+          views();
+          notice('>45d → Daily');
+          return;
+        }
+        const start=result.feed.dates.findIndex(date=>date>=range.from);
+        const end=result.feed.dates.length-1;
+        if(start<0||!result.series.length)throw Error('Empty range');
+        resolution='65m';
+        dates.selected=options.label??null;
+        intradayEngine.showRange(result,start,end,options.inspect);
+        views();
+        const sessions=new Set(result.feed.dates.slice(start)).size;
+        notice(requested.clamped||range.clamped
+          ? 'Trailing 45 sessions'+(sessions<45?' · '+sessions+' available':''):'');
+      }catch{
+        if(current())notice('65m range unavailable');
+      }
     }
     controls.className='daily-controls';
     tools.append(controls,intradayControls);
   }
 
-  function plot(panel,controls,title,{feed,series},themes,catalysts){
+  function plot(panel,controls,title,{feed,series},themes,catalysts,inspect){
     const spy=feed.spy_ohlc.map(c=>c?.[3]);
     const qqq=(feed.qqq_ohlc??[]).map(c=>c?.[3]);
     const giant=!themes&&series.length>24;
@@ -523,6 +852,14 @@ const Daily = (() => {
       timer=setTimeout(()=>toast.textContent='',1600);
     };
     controls.append(copy,toast);
+    let inspectButton,visibleDates;
+    if(inspect){
+      inspectButton=document.createElement('button');
+      inspectButton.textContent='Inspect 65m';
+      inspectButton.hidden=true;
+      inspectButton.onclick=()=>inspect.open(visibleDates,feed.dates);
+      controls.append(inspectButton);
+    }
     for(const {name} of series){
       const b=document.createElement('button');
       b.textContent=name;
@@ -574,6 +911,10 @@ const Daily = (() => {
         picker.value=locked||'';
         for(const option of picker.options)option.disabled=hidden.has(option.value);
       }
+      if(inspectButton){
+        visibleDates={from:feed.dates[start],to:feed.dates[end]};
+        inspectButton.hidden=!inspect.overlaps(visibleDates,feed.dates);
+      }
       command=anchor(feed.dates[start]);
       copy.textContent='Copy '+command;
       const ranks=[...colors.keys()];
@@ -594,8 +935,14 @@ const Daily = (() => {
     }
     engine=RadarCanvas.mount(chart,{length:spy.length,history:spy,benchmark:'SPY',
       initial:periods['3M'],minimum:10,model,header,update});
-    return {...engine,benchmarkFit:()=>auto};
+    return {...engine,benchmarkFit:()=>auto,showDates({from,to}){
+      const start=feed.dates.findIndex(date=>date>=from);
+      const end=feed.dates.findLastIndex(date=>date<=to);
+      if(start<0||end<start)return false;
+      engine.setRange(start,end);
+      return true;
+    }};
   }
-  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,viewport65,gap65};
+  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,load65Range,archiveMonths65,stitch65,factor65,range65,viewport65,gap65};
 })();
 if(typeof module!=='undefined')module.exports=Daily;

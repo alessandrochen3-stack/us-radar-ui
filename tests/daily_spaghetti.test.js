@@ -309,7 +309,7 @@ test('group mounts request no intraday history until Chart opens in the 65m view
   const dailyHistory=async name=>{dailyPaths.push(name);return null};
   const data={trade_date:'2026-12-22',source_commit:'fixture'};
   mount(native,'Tools',names,data,dailyHistory);
-  mount(dense,'Industrial (Rollup)',names,data,dailyHistory,false,indexFixture.symbols);
+  mount(dense,'Industrial (Rollup)',names,data,dailyHistory,false,indexFixture,true);
   assert.equal(fetch.mock.callCount(),0);
   await native.children[0].children[0].lastElementChild.onclick();
   assert.deepEqual(dailyPaths,['A']);
@@ -359,4 +359,100 @@ test('Spaghetti renders native coverage and dense rollups, including blank metri
   assert.doesNotMatch(container.innerHTML,/data-symbol="(?:B|OTHER)"/);
   vm.runInContext('state.stockView="group";state.only65=false;results();',ctx);
   assert.match(container.innerHTML,/<div>Other<\/div>/);
+});
+
+const archiveIndex={
+  ...indexFixture,
+  archive_months:['2026-09','2026-10','2026-11','2026-12'],
+  archive_meta:{
+    first_date:'2026-09-01',
+    '2026-09':{first_date:'2026-09-01',last_date:'2026-09-30'},
+    '2026-10':{first_date:'2026-10-01',last_date:'2026-10-30'},
+    '2026-11':{first_date:'2026-11-02',last_date:'2026-11-30'},
+    '2026-12':{first_date:'2026-12-01',last_date:'2026-12-04'}
+  }
+};
+const october={from:'2026-10-28',to:'2026-12-08'};
+
+test('archive month selection matches overlapping ET dates and skips hot-only ranges',()=>{
+  const {archiveMonths65}=require('../daily_spaghetti.js');
+  assert.deepEqual(archiveMonths65(archiveIndex,october,'2026-12-04'),['2026-10','2026-11','2026-12']);
+  assert.deepEqual(archiveMonths65(archiveIndex,{from:'2026-10-31',to:'2026-11-01'}),[]);
+  assert.deepEqual(archiveMonths65(archiveIndex,{from:'2026-12-05',to:'2026-12-08'},'2026-12-04'),[]);
+  assert.deepEqual(archiveMonths65(indexFixture,october),[]);
+});
+
+function rangeFixture(){
+  const dates=['2026-11-30','2026-12-01','2026-12-04','2026-12-05'];
+  const quote=c=>({o:c.map(v=>v-1),h:c,l:c,c});
+  const bench=(ts,dates,values)=>({ts,dates,spy:quote(values),qqq:quote(values)});
+  const archiveBench=bench([1,2,3],dates.slice(0,3),[100,101,102]);
+  const archive={stocks:{ts:[1,2,3],dates:dates.slice(0,3),
+    factor_dates:['2026-11-01','2026-11-30','2026-12-02'],
+    series:{A:{c:[10,21,30],o1:{[dates[0]]:9,[dates[1]]:20,[dates[2]]:29},
+      gaps:{[dates[0]]:-1,[dates[1]]:2,[dates[2]]:3},
+      factors:[[.01,1,1.1],[.02,2,2.1],[.03,3,3.1]]
+    }}},bench:{ts:archiveBench.ts,dates:archiveBench.dates,SPY:archiveBench.spy,QQQ:archiveBench.qqq}};
+  const hot={feed:bench([3,4],dates.slice(2),[104,105]),series:[{
+    name:'A',src:'PERP',close:[32,33],open:[31,32],sigma_1d:.50,beta_spy:10,beta_qqq:11
+  }]};
+  return {dates,archive,hot};
+}
+
+test('archive and hot stitch in time order, slice by ET date, and hot wins overlaps',()=>{
+  const {stitch65}=require('../daily_spaghetti.js');
+  const {dates,archive,hot}=rangeFixture();
+  const result=stitch65(hot,[archive],['A'],{from:dates[1],to:dates[2]});
+  assert.deepEqual(result.feed.ts,[2,3]);
+  assert.deepEqual(result.feed.dates,dates.slice(1,3));
+  assert.deepEqual(result.feed.spy.c,[101,104]);
+  assert.deepEqual(result.series[0].close,[21,32]);
+  assert.deepEqual(result.series[0].open,[20,31]);
+  assert.deepEqual(result.series[0].o1,[20,null]);
+  assert.deepEqual(result.series[0].gaps,[2,null]);
+  assert.equal(result.series[0].src,'PERP');
+});
+
+test('factor locking uses the latest prior record at the visible left edge with no future leak',()=>{
+  const {factor65,stitch65,viewport65}=require('../daily_spaghetti.js');
+  const {dates,archive,hot}=rangeFixture();
+  const [row]=stitch65(hot,[archive],['A'],{from:dates[0],to:dates[3]}).series;
+  assert.deepEqual(factor65(row,dates[1]),{date:'2026-11-30',sigma_1d:.02,beta_spy:2,beta_qqq:2.1});
+  assert.deepEqual(factor65(row,'2026-10-28'),{});
+  assert.equal(factor65({...row,factorHistory:[]},dates[2]).sigma_1d,.50);
+  const bars=dates.map(session_date=>({session_date,slot:0}));
+  const candles=[[99,100,99,100],[100,101,100,101],[101,104,101,104],[104,105,104,105]];
+  const result=viewport65(bars,candles,[row],{start:1,end:2},false,'Vol','SPY').lines[0].points;
+  close(result[1],(32/21-1)/(.02*Math.sqrt(1/6)));
+});
+
+test('exactly 45 sessions stay in 65m, longer calendar ranges fall back and Inspect clamps the same handoff',()=>{
+  const {range65}=require('../daily_spaghetti.js');
+  const dates=Array.from({length:47},(_,i)=>new Date(Date.UTC(2026,8,i+1)).toISOString().slice(0,10));
+  const window={from:dates[0],to:dates.at(-1)};
+  const bars=dates.flatMap(date=>Array(6).fill(date));
+  assert.deepEqual(range65(bars,window),{...window,mode:'Daily'});
+  const dailyDates=dates.slice(0,44),hotDates=dates.slice(42);
+  assert.deepEqual(range65(dailyDates,window),{...window,mode:'65m'});
+  assert.deepEqual(range65(dailyDates.concat(hotDates),window),{...window,mode:'Daily'});
+  assert.deepEqual(range65(dates,window,true),{from:dates[2],to:window.to,mode:'65m',clamped:true});
+  assert.deepEqual(range65(bars,{...window,from:dates[2]}),{...window,from:dates[2],mode:'65m'});
+});
+
+test('hot ranges issue no monthly requests and overlapping archive pairs are cached',async t=>{
+  const {load65Range}=freshDaily();
+  const {dates,archive,hot}=rangeFixture();
+  const fetch=t.mock.method(globalThis,'fetch',async path=>({
+    ok:true,json:async()=>path.includes('/bench_65m_arch/')?archive.bench:archive.stocks
+  }));
+  await load65Range(hot,['A'],archiveIndex,{from:dates[2],to:dates[3]});
+  assert.equal(fetch.mock.callCount(),0);
+  const window={from:dates[1],to:dates[3]};
+  const [a,b]=await Promise.all([
+    load65Range(hot,['A'],archiveIndex,window),load65Range(hot,['A'],archiveIndex,window)
+  ]);
+  assert.deepEqual(a,b);
+  assert.deepEqual(fetch.mock.calls.map(call=>call.arguments[0]),[
+    './hist65_arch/2026-12.json','./bench_65m_arch/2026-12.json'
+  ]);
 });

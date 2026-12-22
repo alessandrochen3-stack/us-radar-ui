@@ -115,13 +115,14 @@ const RadarCanvas = (() => {
     ctx.lineTo(right,bottom);
     ctx.stroke();
   }
-  function mount(root,{length:n,model,update,header,history,benchmark,initial=30,minimum=6}) {
+  function mount(root,{length,model,update,header,history,benchmark,initial=30,minimum=6}) {
     const [top,lower,rail]=['Performance',benchmark,'Visible range'].map(title=>{
       const canvas=document.createElement('canvas');
       canvas.setAttribute('aria-label',title);
       root.append(canvas);
       return canvas;
     });
+    let n=length;
     let range=preset(n,n-1,initial,minimum),frame,locked,hover,cursor,layout,manualY,yContext;
     const hidden=new Set();
     const tools=document.createElement('div'),autoY=document.createElement('button');
@@ -545,6 +546,12 @@ const RadarCanvas = (() => {
     schedule();
     return {select,preview(name){hover=name;schedule()},refresh:clear,resetY,
       reset(){change(preset(n,n-1,initial,minimum))},preset(size){change(preset(n,range.end,size,minimum))},
+      setRange(start,end,newLength=n){
+        n=newLength;
+        resetY();
+        const left=clamp(start,0,n-1);
+        change({start:left,end:clamp(end,left,n-1)});
+      },
       pane(show){handle.hidden=lower.hidden=!show;clear()}};
   }
   return {mount,paneRatio,bounds,preset,zoom,spread,rank,badges,ticks,visibleLines,yDomain,dragY};
