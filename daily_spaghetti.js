@@ -77,7 +77,7 @@ const Daily = (() => {
   function autoBenchmark(series,spy,qqq,dates,start,themes){
     if(themes)return {symbol:'SPY',reason:'Auto SPY · Themes default'};
     const fallback={symbol:'SPY',reason:'Auto SPY · Insufficient aligned history'};
-    if(dates[start]<'2026-09-08'||betaMarket(spy,qqq,start)!==qqq)return fallback;
+    if(start<0||dates[start]<'2026-09-08'||betaMarket(spy,qqq,start)!==qqq)return fallback;
     const group=[],sp=[],qq=[];
     for(let i=start;i>Math.max(0,start-60);i--){
       const s=logReturn(spy[i-1],spy[i]),q=logReturn(qqq[i-1],qqq[i]);
@@ -146,6 +146,16 @@ const Daily = (() => {
   }
 
   let benchmark;
+  function benchmark65(daily,themes){
+    const dates=daily?.feed.dates??[];
+    const spy=daily?.feed.spy_ohlc.map(c=>c?.[3])??[];
+    const qqq=daily?.feed.qqq_ohlc?.map(c=>c?.[3])??[];
+    return date=>{
+      const start=dates.findLastIndex(day=>day<=date);
+      return autoBenchmark(daily?.series??[],spy,qqq,dates,start,themes);
+    };
+  }
+
   async function loadDailyBenchmark(data){
     const key=data.trade_date+'-'+data.source_commit;
     if(benchmark?.key!==key){
@@ -190,7 +200,10 @@ const Daily = (() => {
   function load65Index(){
     indexRequest??=fetch('./hist65/index.json?t='+Date.now(),{cache:'no-store'})
       .then(response=>response.ok?response.json():null)
-      .then(parse65Index).catch(()=>null);
+      .then(parse65Index).catch(()=>null).then(index=>{
+        if(!index)indexRequest=null;
+        return index;
+      });
     return indexRequest;
   }
 
@@ -265,10 +278,14 @@ const Daily = (() => {
   }
 
   function archiveStart65(index){
-    const first=index?.archive_meta?.first_date;
-    if(typeof first==='string')return first;
-    return index?.archive_months?.map(month=>index.archive_meta?.[month]?.first_date)
-      .filter(Boolean).sort()[0]??(index?.archive_months?.length?[...index.archive_months].sort()[0]+'-01':null);
+    const meta=index?.archive_meta??{};
+    const dates=[meta.first_date,...Object.entries(meta)
+      .filter(([month])=>/^\d{4}-\d{2}$/.test(month))
+      .map(([,entry])=>entry?.first_date)];
+    for(const month of index?.archive_months??[]){
+      if(/^\d{4}-\d{2}$/.test(month))dates.push(month+'-01');
+    }
+    return dates.filter(date=>typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)).sort()[0]??null;
   }
 
   function factor65(row,date){
@@ -408,7 +425,7 @@ const Daily = (() => {
     return month+'-'+String(Math.min(last,Number(date.slice(8)))).padStart(2,'0');
   }
 
-  function datePicker65(parent,bounds,onApply,onReset){
+  function datePicker65(parent,bounds,prepare,onApply,onReset){
     const trigger=document.createElement('button'),calendar=document.createElement('dialog');
     trigger.className='range65-trigger';
     trigger.setAttribute('aria-haspopup','dialog');
@@ -485,8 +502,11 @@ const Daily = (() => {
       calendar.style.maxHeight=Math.max(1,rect.top-14)+'px';
       calendar.style.bottom=Math.ceil(innerHeight-rect.top+6)+'px';
     }
-    trigger.onclick=()=>{
-      if(!current)return;
+    trigger.onclick=async()=>{
+      if(!current||trigger.disabled)return;
+      trigger.disabled=true;
+      try{await prepare()}finally{trigger.disabled=false}
+      if(!trigger.isConnected)return;
       ({from,to}=current);
       edge='From';
       month=from.slice(0,7);
@@ -506,18 +526,22 @@ const Daily = (() => {
     };
   }
 
-  function plot65(panel,controls,title,initial,fit,dates){
+  function plot65(panel,controls,title,initial,benchmarkAt,dates,themes){
     const chart=document.createElement('div'),legend=document.createElement('div');
     chart.className='prop-plot';
     legend.className='prop-legend';
     panel.replaceChildren(chart,legend);
-    let engine,view,key,symbol=fit.symbol,rth=true,mode='β+Vol',manual=false;
+    let engine,view,key,fit,symbol='SPY',rth=true,mode='β+Vol',manual=false;
     let bars,quotes,history,series;
     const returns=segment(controls,['RTH-Only','Total'],value=>{rth=value==='RTH-Only';engine.resetY()});
     const modes=segment(controls,['Raw','Vol','β+Vol'],value=>{mode=value;engine.resetY()});
     const zoom=segment(controls,[...Object.keys(hotPresets),...(dates.archive?['1M','3M']:[])],dates.preset);
-    const setDates=datePicker65(controls,dates.bounds,dates.apply,()=>dates.preset('15D'));
-    const choose=segment(controls,['SPY','QQQ'],value=>{symbol=value;manual=true;engine.resetY()});
+    const setDates=datePicker65(controls,dates.bounds,dates.prepare,dates.apply,()=>dates.preset('15D'));
+    const choose=themes?()=>{}:segment(controls,['SPY','QQQ'],value=>{
+      symbol=value;
+      manual=true;
+      engine.resetY();
+    });
 
     function setSeries({feed,series:rows}){
       key=null;
@@ -549,6 +573,11 @@ const Daily = (() => {
     }
 
     function model(range,locked,hidden){
+      const date=bars[range.start].session_date;
+      if(!manual&&fit?.date!==date){
+        fit={date,...benchmarkAt(date)};
+        symbol=fit.symbol;
+      }
       const next=[range.start,range.end,rth,mode,symbol,locked,...hidden].join('/');
       if(next!==key){
         const result=viewport65(bars,quotes[symbol],series.filter(row=>!hidden.has(row.name)),range,rth,mode,symbol);
@@ -571,7 +600,7 @@ const Daily = (() => {
       zoom(start===0&&end===bars.length-1&&dates.selected || Object.keys(hotPresets)
         .find(p=>Math.min(hotPresets[p],bars.length)===count));
       setDates({from:bars[start].session_date,to:bars[end].session_date});
-      choose(symbol,(manual?'Manual '+symbol+' · ':'')+fit.reason);
+      choose(symbol,manual?'Manual '+symbol:fit.reason);
       const ranks=[...colors.keys()];
       const shown=new Set(view.lines.map(row=>row.name));
       for(const button of legend.children){
@@ -612,7 +641,7 @@ const Daily = (() => {
     };
   }
 
-  function mount(root,title,rows,data,loadExtended,themes=false,index65=null,dense=false){
+  function mount(root,title,rows,data,loadExtended,themes=false,index65=null,dense=false,benchmarkNames=null){
     const table=document.createElement('div'),tools=document.createElement('div');
     const panel=document.createElement('div'),controls=document.createElement('div');
     table.append(...root.childNodes);
@@ -627,7 +656,6 @@ const Daily = (() => {
     const covered=names.filter(name=>Object.hasOwn(index65?.symbols??{},name));
     const intradayNames=index65&&covered.length?covered:names;
     const archive=Boolean(index65?.archive_months?.length);
-    const archiveFirst=archiveStart65(index65);
     const status=document.createElement('small');
     status.className='range65-status';
     status.hidden=true;
@@ -638,11 +666,13 @@ const Daily = (() => {
       status.hidden=!show||!text;
     }
     function bounds65(){
+      const archiveFirst=archiveStart65(index65);
       const from=hot.feed.dates[0];
       return {from:archiveFirst&&archiveFirst<from?archiveFirst:from,to:hot.feed.dates.at(-1)};
     }
     const dates={
       archive,bounds:bounds65,selected:null,apply:window=>requestRange(window),
+      async prepare(){index65??=await load65Index()},
       preset(label){
         if(hotPresets[label]){
           pendingRange++;
@@ -657,7 +687,8 @@ const Daily = (() => {
     };
     const inspect=covered.length?{
       overlaps({from,to},dailyDates){
-        const first=hot?.feed.dates[0]??dailyDates.at(-(index65.hot_sessions||15));
+        const archiveFirst=archiveStart65(index65);
+        const first=hot?.feed.dates[0]??dailyDates.at(-(index65?.hot_sessions||15));
         const latest=hot?.feed.dates.at(-1)??dailyDates.at(-1);
         return (from<=latest&&to>=first)||(archiveFirst&&to>=archiveFirst&&
           archiveMonths65(index65,{from,to}).length>0);
@@ -736,7 +767,8 @@ const Daily = (() => {
       intraday.textContent='Loading 65m bars…';
       try{
         const [result,daily]=await Promise.all([
-          load65(intradayNames,index65?.symbols),dense?null:loadDaily().catch(()=>null)
+          load65(intradayNames,index65?.symbols),
+          (benchmarkNames?load(benchmarkNames,data,loadExtended,true):loadDaily()).catch(()=>null)
         ]);
         if(!root.isConnected)return;
         coverage.textContent='65m · '+result.series.length+'/'+names.length;
@@ -750,12 +782,8 @@ const Daily = (() => {
           if(show)return showDaily();
           return;
         }
-        const fit=dailyEngine?.benchmarkFit() ?? (daily
-          ? autoBenchmark(daily.series,daily.feed.spy_ohlc.map(c=>c?.[3]),(daily.feed.qqq_ohlc??[]).map(c=>c?.[3]),
-            daily.feed.dates,Math.max(0,daily.feed.dates.length-periods['3M']),false)
-          : {symbol:'SPY',reason:'Auto SPY · Insufficient aligned history'});
         hot=result;
-        intradayEngine=plot65(intraday,intradayControls,title,result,fit,dates);
+        intradayEngine=plot65(intraday,intradayControls,title,result,benchmark65(daily,themes),dates,themes);
       }catch{
         intraday.textContent='65m history unavailable. Select 65m to retry.';
       }
@@ -943,6 +971,6 @@ const Daily = (() => {
       return true;
     }};
   }
-  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,load65Range,archiveMonths65,stitch65,factor65,range65,viewport65,gap65};
+  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,load65Range,archiveMonths65,archiveStart65,benchmark65,stitch65,factor65,range65,viewport65,gap65};
 })();
 if(typeof module!=='undefined')module.exports=Daily;

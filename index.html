@@ -667,7 +667,7 @@ function results(){
       (r.smallPeerGroup?'<span class="pill parked">n&lt;5</span>':''));
     if(dense){
       for(const group of groups65){
-        charts.push([group.name,group.rows]);
+        charts.push([group.name,group.rows,group.members]);
         const rollup=group.kind==='rollup'?' <span class="pill coverage65">Rollup</span>':'';
         content+='<div class="group"><div>'+esc(group.name)+rollup+'</div><span>'+group.count+
           ' · '+group.perp+' PERP / '+group.cash+' CASH</span></div><section class="daily-group">'+table(group.rows,stockRow,'spaghetti')+'</section>';
@@ -711,8 +711,8 @@ function results(){
   }
   el.innerHTML=html+'<div class="panel">'+content+'</div>';
   el.querySelectorAll('.daily-group').forEach((root,i)=>{
-    const [title,list]=charts[i];
-    Daily.mount(root,title,list,data,loadExtended,false,index65,dense);
+    const [title,list,benchmarkNames]=charts[i];
+    Daily.mount(root,title,list,data,loadExtended,false,index65,dense,benchmarkNames);
   });
   drawChart();
 }
@@ -737,14 +737,13 @@ function render(){
       results();
     };
     if(index65===undefined)Daily.load65Index().then(index=>{
-      index65=index;
+      if(index)index65=index;
       const button=$('#only65');
       if(button&&index){
         button.disabled=false;
         results();
       }else if(button)button.title='65m coverage unavailable';
     });
-    if(index65===null)only65.title='65m coverage unavailable';
   }
   results();
   if(active==="prop16")mountProp($("main"));

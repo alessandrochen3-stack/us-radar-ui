@@ -273,6 +273,39 @@ test('index loads once on demand with cache busting and fails open on bad or una
     assert.equal(await freshDaily().load65Index(),null);
   }
   assert.ok(fetch.mock.calls.slice(1).every(call=>call.arguments[0].includes('/index.json?')));
+  const retry=freshDaily();
+  fetch.mock.mockImplementation(async()=>({ok:false}));
+  assert.equal(await retry.load65Index(),null);
+  fetch.mock.mockImplementation(async()=>({ok:true,json:async()=>indexFixture}));
+  assert.equal(await retry.load65Index(),indexFixture);
+});
+
+test('July calendar floor survives a December top-level archive minimum',()=>{
+  const {archiveStart65,range65}=freshDaily();
+  const index={archive_months:['2026-07','2026-12'],archive_meta:{
+    first_date:'2026-12-01','2026-08':{first_date:'2026-08-03'}
+  }};
+  assert.equal(archiveStart65(index),'2026-07-01');
+  assert.equal(archiveStart65({...index,archive_months:['2026-12']}),'2026-08-03');
+  assert.equal(archiveStart65({...index,archive_meta:{first_date:'2026-06-30'}}),'2026-06-30');
+  assert.equal(archiveStart65(null),null);
+  const sessions=Array.from({length:46},(_,i)=>new Date(Date.UTC(2026,6,i+1)).toISOString().slice(0,10));
+  assert.equal(range65(sessions,{from:sessions[0],to:sessions[44]}).mode,'65m');
+  assert.equal(range65(sessions,{from:sessions[0],to:'2026-11-30'}).mode,'Daily');
+});
+
+test('65m fit follows the viewport session and protects the September cutoff',()=>{
+  const {benchmark65}=freshDaily();
+  const prices=logPrices(Array.from({length:22},(_,i)=>i%2?.01:-.01));
+  const other=logPrices(Array.from({length:22},(_,i)=>i%4<2?.01:-.01));
+  const dates=Array.from({length:23},(_,i)=>new Date(Date.UTC(2026,8,i-12)).toISOString().slice(0,10));
+  const ohlc=values=>values.map(price=>[price,price,price,price]);
+  const feed={dates,spy_ohlc:ohlc(other),qqq_ohlc:ohlc(prices)};
+  const select=benchmark65({feed,series:[{prices}]},false);
+  assert.equal(select('2026-09-10').symbol,'QQQ');
+  assert.equal(select('2026-09-07').symbol,'SPY');
+  assert.equal(benchmark65({feed,series:[{prices:other}]},false)('2026-09-10').symbol,'SPY');
+  assert.equal(benchmark65({feed,series:[{prices}]},true)('2026-09-10').symbol,'SPY');
 });
 
 test('native coverage uses group totals and dense rollups keep union members with missing daily metrics',()=>{
@@ -309,7 +342,7 @@ test('group mounts request no intraday history until Chart opens in the 65m view
   const dailyHistory=async name=>{dailyPaths.push(name);return null};
   const data={trade_date:'2026-12-22',source_commit:'fixture'};
   mount(native,'Tools',names,data,dailyHistory);
-  mount(dense,'Industrial (Rollup)',names,data,dailyHistory,false,indexFixture,true);
+  mount(dense,'Industrial (Rollup)',names,data,dailyHistory,false,indexFixture,true,['A','B']);
   assert.equal(fetch.mock.callCount(),0);
   await native.children[0].children[0].lastElementChild.onclick();
   assert.deepEqual(dailyPaths,['A']);
@@ -320,8 +353,8 @@ test('group mounts request no intraday history until Chart opens in the 65m view
   assert.equal(resolution.hidden,false);
   assert.equal(resolution.lastElementChild.attributes['aria-pressed'],'true');
   assert.deepEqual(fetch.mock.calls.slice(1).map(call=>call.arguments[0]),
-    ['./bench_65m.json','./hist65/0.json']);
-  assert.deepEqual(dailyPaths,['A']);
+    ['./bench_65m.json','./hist65/0.json','./bench_daily.json?t=2026-12-22-fixture']);
+  assert.deepEqual(dailyPaths,['A','A','B']);
 });
 
 test('Spaghetti renders native coverage and dense rollups, including blank metrics and source pills',()=>{
