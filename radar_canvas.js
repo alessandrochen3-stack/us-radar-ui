@@ -115,13 +115,26 @@ const RadarCanvas = (() => {
     ctx.lineTo(right,bottom);
     ctx.stroke();
   }
-  function mount(root,{length,model,update,header,history,benchmark,initial=30,minimum=6}) {
-    const [top,lower,rail]=['Performance',benchmark,'Visible range'].map(title=>{
+  function chartRows(panel){
+    const chart=document.createElement('div'),dateBar=document.createElement('div');
+    const legend=document.createElement('div');
+    chart.className='prop-plot';
+    dateBar.className='chart-date-bar';
+    legend.className='prop-legend';
+    panel.replaceChildren(chart,dateBar,legend);
+    return {chart,dateBar,legend};
+  }
+
+  function mount(root,{length,model,update,header,history,benchmark,initial=30,minimum=6,controls,dateBar}) {
+    function makeCanvas(title){
       const canvas=document.createElement('canvas');
       canvas.setAttribute('aria-label',title);
-      root.append(canvas);
       return canvas;
-    });
+    }
+    const top=makeCanvas('Performance'),lower=makeCanvas(benchmark),rail=makeCanvas('Visible range');
+    root.append(top,lower);
+    if(dateBar)dateBar.prepend(rail);
+    else root.append(rail);
     let n=length;
     let range=preset(n,n-1,initial,minimum),frame,locked,hover,cursor,layout,manualY,yContext;
     const hidden=new Set();
@@ -136,7 +149,8 @@ const RadarCanvas = (() => {
     root.addEventListener('reset-y',resetY);
     hiddenMenu.append(hiddenLabel,hiddenList);
     tools.append(autoY,hiddenMenu);
-    root.insertBefore(tools,rail);
+    if(controls)controls.append(tools);
+    else root.insertBefore(tools,rail);
     function refreshHidden(){
       hiddenMenu.hidden=!hidden.size;
       if(!hidden.size)hiddenMenu.open=false;
@@ -170,7 +184,7 @@ const RadarCanvas = (() => {
     top.tabIndex=0;
     const handle=document.createElement('div');
     handle.className='pane-splitter';
-    root.insertBefore(handle,rail);
+    root.insertBefore(handle,dateBar?null:rail);
     const storageKey='radar.benchmarkRatio';
     let ratio=.32,dragPane;
     try{ratio=paneRatio(parseFloat(localStorage.getItem(storageKey)))}catch{}
@@ -554,6 +568,6 @@ const RadarCanvas = (() => {
       },
       pane(show){handle.hidden=lower.hidden=!show;clear()}};
   }
-  return {mount,paneRatio,bounds,preset,zoom,spread,rank,badges,ticks,visibleLines,yDomain,dragY};
+  return {mount,chartRows,paneRatio,bounds,preset,zoom,spread,rank,badges,ticks,visibleLines,yDomain,dragY};
 })();
 if(typeof module!=='undefined')module.exports=RadarCanvas;

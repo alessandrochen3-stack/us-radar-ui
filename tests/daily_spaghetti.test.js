@@ -327,6 +327,7 @@ test('group mounts request no intraday history until Chart opens in the 65m view
     return {
       children:[],attributes:{},isConnected:true,classList:{toggle(){},add(){}},
       append(...children){this.children.push(...children)},
+      insertBefore(child,reference){this.children.splice(this.children.indexOf(reference),0,child)},
       get childNodes(){return this.children},
       get lastElementChild(){return this.children.at(-1)},
       setAttribute(key,value){this.attributes[key]=value}
@@ -488,4 +489,46 @@ test('hot ranges issue no monthly requests and overlapping archive pairs are cac
   assert.deepEqual(fetch.mock.calls.map(call=>call.arguments[0]),[
     './hist65_arch/2026-12.json','./bench_65m_arch/2026-12.json'
   ]);
+});
+
+test('shared chart mounts keep mode controls, dual panes, range bar and tickers in DOM order',t=>{
+  function element(tagName){
+    return {
+      tagName,children:[],attributes:{},
+      append(...nodes){this.children.push(...nodes)},
+      prepend(node){this.children.unshift(node)},
+      replaceChildren(...nodes){this.children=nodes},
+      insertBefore(node,reference){
+        const index=this.children.indexOf(reference);
+        this.children.splice(index<0?this.children.length:index,0,node);
+      },
+      setAttribute(key,value){this.attributes[key]=value},
+      addEventListener(){}
+    };
+  }
+  for(const [name,value] of Object.entries({
+    document:{createElement:element},
+    ResizeObserver:class{observe(){}},
+    requestAnimationFrame:()=>1
+  })){
+    const original=globalThis[name];
+    globalThis[name]=value;
+    t.after(()=>{globalThis[name]=original});
+  }
+  const renderer=require('../radar_canvas.js');
+  const root=element('section'),toolbar=element('div'),panel=element('div');
+  root.append(toolbar,panel);
+  const {chart,dateBar,legend}=renderer.chartRows(panel);
+  const preset=element('button'),ticker=element('button');
+  dateBar.append(preset);
+  legend.append(ticker);
+  renderer.mount(chart,{length:30,benchmark:'SPY',controls:toolbar,dateBar});
+  assert.deepEqual(root.children,[toolbar,panel]);
+  assert.deepEqual(toolbar.children.map(node=>node.className),['canvas-tools']);
+  assert.deepEqual(panel.children,[chart,dateBar,legend]);
+  assert.deepEqual(chart.children.filter(node=>node.tagName==='canvas')
+    .map(node=>node.attributes['aria-label']),['Performance','SPY']);
+  assert.equal(dateBar.children[0].attributes['aria-label'],'Visible range');
+  assert.equal(dateBar.children[1],preset);
+  assert.deepEqual(legend.children,[ticker]);
 });

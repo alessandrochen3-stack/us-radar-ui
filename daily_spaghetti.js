@@ -498,9 +498,10 @@ const Daily = (() => {
     }
     function position(){
       const rect=trigger.getBoundingClientRect();
+      const bottom=Math.max(8,Math.min(innerHeight-9,Math.ceil(innerHeight-rect.top+6)));
+      calendar.style.bottom=bottom+'px';
+      calendar.style.maxHeight=Math.max(1,innerHeight-bottom-8)+'px';
       calendar.style.left=Math.max(8,Math.min(rect.left,innerWidth-calendar.offsetWidth-8))+'px';
-      calendar.style.maxHeight=Math.max(1,rect.top-14)+'px';
-      calendar.style.bottom=Math.ceil(innerHeight-rect.top+6)+'px';
     }
     trigger.onclick=async()=>{
       if(!current||trigger.disabled)return;
@@ -511,7 +512,8 @@ const Daily = (() => {
       edge='From';
       month=from.slice(0,7);
       draw();
-      if(trigger.getBoundingClientRect().top<360)trigger.scrollIntoView({block:'end'});
+      const rect=trigger.getBoundingClientRect();
+      if(rect.top<360||rect.bottom>innerHeight-8)trigger.scrollIntoView({block:'end',behavior:'instant'});
       calendar.showModal();
       position();
     };
@@ -527,16 +529,13 @@ const Daily = (() => {
   }
 
   function plot65(panel,controls,title,initial,benchmarkAt,dates,themes){
-    const chart=document.createElement('div'),legend=document.createElement('div');
-    chart.className='prop-plot';
-    legend.className='prop-legend';
-    panel.replaceChildren(chart,legend);
+    const {chart,dateBar,legend}=RadarCanvas.chartRows(panel);
     let engine,view,key,fit,symbol='SPY',rth=true,mode='β+Vol',manual=false;
     let bars,quotes,history,series;
     const returns=segment(controls,['RTH-Only','Total'],value=>{rth=value==='RTH-Only';engine.resetY()});
     const modes=segment(controls,['Raw','Vol','β+Vol'],value=>{mode=value;engine.resetY()});
-    const zoom=segment(controls,[...Object.keys(hotPresets),...(dates.archive?['1M','3M']:[])],dates.preset);
-    const setDates=datePicker65(controls,dates.bounds,dates.prepare,dates.apply,()=>dates.preset('15D'));
+    const zoom=segment(dateBar,[...Object.keys(hotPresets),...(dates.archive?['1M','3M']:[])],dates.preset);
+    const setDates=datePicker65(dateBar,dates.bounds,dates.prepare,dates.apply,()=>dates.preset('15D'));
     const choose=themes?()=>{}:segment(controls,['SPY','QQQ'],value=>{
       symbol=value;
       manual=true;
@@ -615,7 +614,7 @@ const Daily = (() => {
     }
     setSeries(initial);
     engine=RadarCanvas.mount(chart,{length:bars.length,model,update,header,
-      history:history[symbol],benchmark:symbol,minimum:2,initial:hotPresets['15D']});
+      history:history[symbol],benchmark:symbol,minimum:2,initial:hotPresets['15D'],controls,dateBar});
     return {...engine,showRange(result,start,end,resetModes=false){
       if(resetModes){rth=true;mode='β+Vol'}
       setSeries(result);
@@ -647,7 +646,7 @@ const Daily = (() => {
     table.append(...root.childNodes);
     tools.className='daily-tools';
     panel.hidden=controls.hidden=true;
-    root.append(tools,table,panel);
+    root.append(tools,panel,table);
     const label=themes?'Spaghetti':'Chart';
     const names=rows.map(r=>r.symbol);
     const intraday=document.createElement('div'),intradayControls=document.createElement('div');
@@ -733,7 +732,7 @@ const Daily = (() => {
     select('Table');
     let resolutionGroup;
     if(!themes){
-      root.append(intraday);
+      root.insertBefore(intraday,table);
       selectResolution=segment(tools,['Daily','65m'],value=>{
         if(!show)return;
         pendingRange++;
@@ -847,14 +846,11 @@ const Daily = (() => {
       reactions.get(symbol).add(reaction);
     }
     let override,auto;
-    const chart=document.createElement('div'),legend=document.createElement('div');
-    chart.className='prop-plot';
-    legend.className='prop-legend';
-    panel.replaceChildren(chart,legend);
+    const {chart,dateBar,legend}=RadarCanvas.chartRows(panel);
     let engine,mode='Raw',pane=true,exGap=false,command,timer,cache;
     const modes=segment(controls,['Raw','Vol','β+Vol'],v=>{if(mode!==v){mode=v;engine.resetY()}});
     const exclude=segment(controls,['Ex-Gap'],()=>{exGap=!exGap;engine.resetY()});
-    const zoom=segment(controls,Object.keys(periods),v=>engine.preset(periods[v]));
+    const zoom=segment(dateBar,Object.keys(periods),v=>engine.preset(periods[v]));
     const choose=segment(controls,['SPY','QQQ'],v=>{if(override!==v){override=v;engine.resetY()}});
     const candles=segment(controls,['Candles'],()=>{pane=!pane;engine.pane(pane)});
     const fallback=document.createElement('small');
@@ -879,14 +875,14 @@ const Daily = (() => {
       clearTimeout(timer);
       timer=setTimeout(()=>toast.textContent='',1600);
     };
-    controls.append(copy,toast);
+    dateBar.append(copy,toast);
     let inspectButton,visibleDates;
     if(inspect){
       inspectButton=document.createElement('button');
       inspectButton.textContent='Inspect 65m';
       inspectButton.hidden=true;
       inspectButton.onclick=()=>inspect.open(visibleDates,feed.dates);
-      controls.append(inspectButton);
+      dateBar.append(inspectButton);
     }
     for(const {name} of series){
       const b=document.createElement('button');
@@ -962,7 +958,7 @@ const Daily = (() => {
       }
     }
     engine=RadarCanvas.mount(chart,{length:spy.length,history:spy,benchmark:'SPY',
-      initial:periods['3M'],minimum:10,model,header,update});
+      initial:periods['3M'],minimum:10,model,header,update,controls,dateBar});
     return {...engine,benchmarkFit:()=>auto,showDates({from,to}){
       const start=feed.dates.findIndex(date=>date>=from);
       const end=feed.dates.findLastIndex(date=>date<=to);

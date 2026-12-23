@@ -84,13 +84,10 @@ else {
 function plot(panel,feed,toolbar) {
   const settings={returns:'RTH',mode:'β+Vol',zoom:'5D',overlay:true};
   let engine;
-  const controls=document.createElement('div'), chart=document.createElement('div');
-  const legend=document.createElement('div');
+  const controls=document.createElement('div');
+  const {chart,dateBar,legend}=RadarCanvas.chartRows(panel);
   controls.className='prop-controls';
-  chart.className='prop-plot';
-  legend.className='prop-legend';
   toolbar.append(controls);
-  panel.replaceChildren(chart,legend);
   for(const [key,items] of Object.entries({returns:['RTH','Total'],mode:['Raw','Vol','β+Vol'],zoom:['3D','5D','10D','15D'],overlay:['QQQ']})){
     const group=document.createElement('div');
     group.className='stock-views';
@@ -106,7 +103,7 @@ function plot(panel,feed,toolbar) {
       };
       group.append(button);
     }
-    controls.append(group);
+    (key==='zoom'?dateBar:controls).append(group);
   }
   const anchor=document.createElement('small');
   const reset=document.createElement('button');
@@ -115,7 +112,7 @@ function plot(panel,feed,toolbar) {
   reset.onclick=()=>engine.reset();
   const stamp=document.createElement('span');
   anchor.append(stamp,reset);
-  controls.append(anchor);
+  dateBar.append(anchor);
   const signed=(n,d,unit)=>Number.isFinite(n)?(n>0?'+':'')+n.toFixed(d)+unit:'—';
   const pct=n=>Number.isFinite(n)?signed(n*100,1,'%'):'—';
   function header(line,i){
@@ -162,6 +159,6 @@ function plot(panel,feed,toolbar) {
     const bar=feed.bars[start];
     stamp.textContent=bar.session_date.slice(5)+' '+bar.ts.slice(11,16);
   }
-  engine=RadarCanvas.mount(chart,{length:feed.bars.length,model,update,header,
+  engine=RadarCanvas.mount(chart,{length:feed.bars.length,model,update,header,controls,dateBar,
     history:feed.qqq_ohlc.map(q=>q?.[3]),benchmark:'QQQ'});
 }
