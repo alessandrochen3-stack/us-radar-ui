@@ -183,6 +183,36 @@ const Daily = (() => {
     return {feed,series};
   }
 
+  const sessionDate65=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York'});
+
+  function anchor65(ts){
+    if(!Number.isSafeInteger(ts)||ts<=0||ts>253402300799)return null;
+    return {ts,from:sessionDate65.format(ts*1000)};
+  }
+
+  function deepLink65(search,startParam){
+    const params=new URLSearchParams(search);
+    const queryFrom=params.get('from')??'';
+    const query=params.get('tf')==='65m'&&/^\d+$/.test(queryFrom)
+      ? anchor65(Number(queryFrom)):null;
+    const start=[params.get('startapp'),startParam]
+      .map(value=>typeof value==='string'&&/^65m_(\d+)$/.exec(value))
+      .find(match=>match&&anchor65(Number(match[1])));
+    const range=query||(start&&anchor65(Number(start[1])));
+    return range?{...range,group:params.get('group')}:null;
+  }
+
+  function mountAnchor65(parent,index,onApply){
+    const range=anchor65(index?.active_anchor_ts);
+    if(!range)return;
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='range65-trigger range65-anchor';
+    button.textContent='Anchor ('+range.from.slice(5)+')';
+    button.onclick=()=>onApply(range);
+    parent.append(button);
+  }
+
   function parse65Index(index){
     const symbols=index?.symbols,groups=index?.groups65;
     if(index?.version==null||typeof index.updated_utc!=='string'||
@@ -214,7 +244,7 @@ const Daily = (() => {
 
   function dense65(index,rows,query='',theme=''){
     const daily=new Map(rows.map(row=>[row.symbol,row]));
-    return index.groups65.filter(group=>group.count>=5).map(group=>({
+    return (index?.groups65??[]).filter(group=>group.count>=5).map(group=>({
       ...group,
       rows:group.members.filter(symbol=>Object.hasOwn(index.symbols,symbol)&&
         symbol.includes(query)&&(!theme||daily.get(symbol)?.theme===theme))
@@ -295,13 +325,13 @@ const Daily = (() => {
     return row;
   }
 
-  function stitch65(hot,archives,names,{from,to},symbols){
+  function stitch65(hot,archives,names,{from,to,fromTs},symbols){
     const frames=new Map(),assets=new Map(names.map(name=>[name,{bars:new Map(),factors:new Map()}]));
     const columns=['o','h','l','c'];
     function addFeed(feed){
       feed.ts.forEach((ts,i)=>{
         const date=feed.dates[i];
-        if(date>=from&&date<=to)frames.set(ts,{date,feed,i});
+        if(date>=from&&date<=to&&(fromTs==null||ts>=fromTs))frames.set(ts,{date,feed,i});
       });
     }
     for(const {stocks,bench} of archives){
@@ -354,7 +384,8 @@ const Daily = (() => {
   }
 
   async function load65Range(hot,names,index,window){
-    const months=archiveMonths65(index,window,hot.feed.dates[0]);
+    const months=archiveMonths65(index,window,hot.feed.dates[0])
+      .filter(month=>!window.anchorMonthOnly||month===window.from.slice(0,7));
     const archives=await Promise.all(months.map(async month=>{
       const [stocks,bench]=await Promise.all([
         fetch65('./hist65_arch/'+month+'.json'),fetch65('./bench_65m_arch/'+month+'.json')
@@ -536,6 +567,7 @@ const Daily = (() => {
     const modes=segment(controls,['Raw','Vol','β+Vol'],value=>{mode=value;engine.resetY()});
     const zoom=segment(dateBar,[...Object.keys(hotPresets),...(dates.archive?['1M','3M']:[])],dates.preset);
     const setDates=datePicker65(dateBar,dates.bounds,dates.prepare,dates.apply,()=>dates.preset('15D'));
+    mountAnchor65(dateBar,dates.index,dates.anchor);
     const choose=themes?()=>{}:segment(controls,['SPY','QQQ'],value=>{
       symbol=value;
       manual=true;
@@ -640,7 +672,7 @@ const Daily = (() => {
     };
   }
 
-  function mount(root,title,rows,data,loadExtended,themes=false,index65=null,dense=false,benchmarkNames=null){
+  function mount(root,title,rows,data,loadExtended,themes=false,index65=null,dense=false,benchmarkNames=null,initialAnchor=null){
     const table=document.createElement('div'),tools=document.createElement('div');
     const panel=document.createElement('div'),controls=document.createElement('div');
     table.append(...root.childNodes);
@@ -670,7 +702,8 @@ const Daily = (() => {
       return {from:archiveFirst&&archiveFirst<from?archiveFirst:from,to:hot.feed.dates.at(-1)};
     }
     const dates={
-      archive,bounds:bounds65,selected:null,apply:window=>requestRange(window),
+      archive,index:index65,bounds:bounds65,selected:null,apply:window=>requestRange(window),
+      anchor:range=>requestAnchor(range),
       async prepare(){index65??=await load65Index()},
       preset(label){
         if(hotPresets[label]){
@@ -708,7 +741,8 @@ const Daily = (() => {
       });
       return dailyRequest;
     }
-    const select=segment(tools,['Table',label],async value=>{
+    const select=segment(tools,['Table',label],selectView);
+    async function selectView(value){
       select(value);
       show=value===label;
       tools.classList.toggle('chart-mode',show);
@@ -716,9 +750,9 @@ const Daily = (() => {
       if(coverage)coverage.hidden=!show||!coverage.textContent;
       views();
       if(!show){pendingRange++;notice();dailyEngine?.resetY();intradayEngine?.resetY();return}
-      if(resolution==='65m'){await loadIntraday();return}
+      if(resolution==='65m')return loadIntraday();
       await showDaily();
-    });
+    }
     async function showDaily(){
       if(dailyEngine)return;
       panel.textContent='Loading daily bars…';
@@ -788,6 +822,25 @@ const Daily = (() => {
       }
     }
 
+    async function requestAnchor({ts,from},anchorMonthOnly=false){
+      const request=++pendingRange;
+      notice('Loading 65m range…');
+      const current=()=>request===pendingRange&&root.isConnected&&show&&resolution==='65m';
+      try{
+        await loadIntraday();
+        if(!current())return;
+        const to=hot.feed.dates.at(-1);
+        const result=await load65Range(hot,intradayNames,index65,{from,to,fromTs:ts,anchorMonthOnly});
+        if(!current())return;
+        if(!result.series.length||result.feed.dates[0]!==from)throw Error('Missing 65m anchor bars');
+        dates.selected=null;
+        intradayEngine.showRange(result,0,result.feed.ts.length-1);
+        notice();
+      }catch{
+        if(current())notice('65m anchor unavailable');
+      }
+    }
+
     async function requestRange(window,options={}){
       const request=++pendingRange;
       notice('Loading 65m range…');
@@ -833,6 +886,10 @@ const Daily = (() => {
     }
     controls.className='daily-controls';
     tools.append(controls,intradayControls);
+    if(initialAnchor){
+      selectView(label);
+      requestAnchor(initialAnchor,true);
+    }
   }
 
   function plot(panel,controls,title,{feed,series},themes,catalysts,inspect){
@@ -967,6 +1024,6 @@ const Daily = (() => {
       return true;
     }};
   }
-  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,load65Range,archiveMonths65,archiveStart65,benchmark65,stitch65,factor65,range65,viewport65,gap65};
+  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,load65Range,archiveMonths65,archiveStart65,benchmark65,stitch65,factor65,range65,viewport65,gap65,deepLink65,mountAnchor65};
 })();
 if(typeof module!=='undefined')module.exports=Daily;

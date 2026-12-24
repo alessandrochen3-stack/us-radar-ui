@@ -247,6 +247,15 @@ main:has(.daily-tools.chart-mode){max-width:none}
 const $=s=>document.querySelector(s);
 function ready(){
   const app=window.Telegram?.WebApp;
+  if(!bootAnchor){
+    bootAnchor=Daily.deepLink65(location.search,app?.initDataUnsafe?.start_param);
+    if(bootAnchor){
+      pendingAnchor=bootAnchor;
+      active='spaghetti';
+      state.only65=true;
+      if(data)render();
+    }
+  }
   app?.ready();
   app?.BackButton?.onClick(closeChart);
   syncBackButton();
@@ -270,9 +279,11 @@ const tone=n=>!valid(n)||!n?'':n>0?'up':'down';
 const ink=(n,t)=>'<span class="'+tone(n)+'">'+t+'</span>';
 const date=d=>d?new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}):'—';
 const hashBoard=()=>location.hash.slice(1).split(/[?&]/)[0]==='prop'?'prop16':'themes';
-let data,active=hashBoard(),selected='';
+let bootAnchor=Daily.deepLink65(location.search,window.Telegram?.WebApp?.initDataUnsafe?.start_param);
+let pendingAnchor=bootAnchor;
+let data,active=bootAnchor?'spaghetti':hashBoard(),selected='';
 let openChart=null,zHistory,zHistRequest,index65;
-const state={parked:false,unconfirmed:false,earnings:false,theme:'',search:'',stockView:'group',only65:false};
+const state={parked:false,unconfirmed:false,earnings:false,theme:'',search:'',stockView:'group',only65:Boolean(bootAnchor)};
 const denseView=()=>state.only65&&state.stockView==='group';
 const has65=symbol=>index65&&Object.hasOwn(index65.symbols,symbol);
 const breadth=n=>valid(n)?num(n,0)+'%':'—';
@@ -713,9 +724,16 @@ function results(){
     content=table(rows,r=>tr(r,[ink(r.vrs,signed(r.vrs)),pct(r.rs_pct),esc(positions(r)||'—')]),'prop');
   }
   el.innerHTML=html+'<div class="panel">'+content+'</div>';
+  let anchorChart=-1;
+  if(dense&&pendingAnchor&&charts.length){
+    const group=pendingAnchor.group?.trim().toLowerCase();
+    anchorChart=Math.max(0,charts.findIndex(([title])=>title.toLowerCase()===group));
+  }
   el.querySelectorAll('.daily-group').forEach((root,i)=>{
     const [title,list,benchmarkNames]=charts[i];
-    Daily.mount(root,title,list,data,loadExtended,false,index65,dense,benchmarkNames);
+    const initialAnchor=i===anchorChart?pendingAnchor:null;
+    if(initialAnchor)pendingAnchor=null;
+    Daily.mount(root,title,list,data,loadExtended,false,index65,dense,benchmarkNames,initialAnchor);
   });
   drawChart();
 }

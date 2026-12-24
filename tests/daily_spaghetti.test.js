@@ -342,6 +342,7 @@ test('group mounts request no intraday history until Chart opens in the 65m view
   const dailyPaths=[];
   const dailyHistory=async name=>{dailyPaths.push(name);return null};
   const data={trade_date:'2026-12-22',source_commit:'fixture'};
+  mount(element(),'Themes',names,data,dailyHistory,true);
   mount(native,'Tools',names,data,dailyHistory);
   mount(dense,'Industrial (Rollup)',names,data,dailyHistory,false,indexFixture,true,['A','B']);
   assert.equal(fetch.mock.callCount(),0);
@@ -356,6 +357,45 @@ test('group mounts request no intraday history until Chart opens in the 65m view
   assert.deepEqual(fetch.mock.calls.slice(1).map(call=>call.arguments[0]),
     ['./bench_65m.json','./hist65/0.json','./bench_daily.json?t=2026-12-22-fixture']);
   assert.deepEqual(dailyPaths,['A','A','B']);
+});
+
+test('65m query links keep the exact bar and resolve the ET date',()=>{
+  const {deepLink65}=require('../daily_spaghetti.js');
+  const ts=Date.parse('2026-12-10T01:00:00Z')/1000;
+  assert.deepEqual(deepLink65('?tab=spaghetti&tf=65m&from='+ts+'&group=Semis+%26+Tools'),
+    {ts,from:'2026-12-09',group:'Semis & Tools'});
+  assert.equal(deepLink65('?tf=65m&from='+ts+'.5'),null);
+  assert.equal(deepLink65('?from='+ts),null);
+  assert.equal(deepLink65(''),null);
+});
+
+test('65m Telegram startapp accepts the URL and WebApp forms',()=>{
+  const {deepLink65}=require('../daily_spaghetti.js');
+  const ts=Date.parse('2026-12-10T15:40:00Z')/1000;
+  const expected={ts,from:'2026-12-10',group:null};
+  assert.deepEqual(deepLink65('?startapp=65m_'+ts),expected);
+  assert.deepEqual(deepLink65('?startapp=invalid','65m_'+ts),expected);
+  assert.equal(deepLink65('?startapp=65m_'+ts+'junk'),null);
+});
+
+test('65m anchor pill appears for a valid timestamp and applies the exact bar',t=>{
+  const {mountAnchor65}=require('../daily_spaghetti.js');
+  const buttons=[],applied=[];
+  const row={append:button=>buttons.push(button)};
+  t.mock.method(globalThis,'fetch',()=>{throw Error('Anchor rendering must not fetch')});
+  const previousDocument=globalThis.document;
+  globalThis.document={createElement:()=>({})};
+  t.after(()=>{globalThis.document=previousDocument});
+  for(const index of [{},{active_anchor_ts:null},{active_anchor_ts:'1796917200'}]){
+    mountAnchor65(row,index,range=>applied.push(range));
+  }
+  assert.equal(buttons.length,0);
+  const ts=Date.parse('2026-12-10T15:40:00Z')/1000;
+  mountAnchor65(row,{active_anchor_ts:ts},range=>applied.push(range));
+  assert.equal(buttons.length,1);
+  assert.equal(buttons[0].textContent,'Anchor (12-10)');
+  buttons[0].onclick();
+  assert.deepEqual(applied,[{ts,from:'2026-12-10'}]);
 });
 
 test('Spaghetti renders native coverage and dense rollups, including blank metrics and source pills',()=>{
@@ -380,7 +420,9 @@ test('Spaghetti renders native coverage and dense rollups, including blank metri
   assert.match(container.innerHTML,/Tools <span class="pill coverage65">1\/9 · 65m<\/span>/);
   assert.match(container.innerHTML,/<div>Other<\/div><span>vRS/);
   assert.match(container.innerHTML,/title="PERP">65m<\/span>/);
-  vm.runInContext('state.only65=true;results();',ctx);
+  vm.runInContext('state.only65=true;index65=undefined;results();',ctx);
+  assert.match(container.innerHTML,/No matching tickers/);
+  vm.runInContext('index65=indexFixture;results();',ctx);
   assert.equal((container.innerHTML.match(/class="daily-group"/g)??[]).length,1);
   assert.match(container.innerHTML,/Industrial \(Rollup\).*?>Rollup<\/span>.*?5 · 1 PERP \/ 4 CASH/);
   const missingRow=container.innerHTML.match(/<tr data-symbol="B">.*?<\/tr>/)[0];
@@ -531,4 +573,22 @@ test('shared chart mounts keep mode controls, dual panes, range bar and tickers 
   assert.equal(dateBar.children[0].attributes['aria-label'],'Visible range');
   assert.equal(dateBar.children[1],preset);
   assert.deepEqual(legend.children,[ticker]);
+});
+
+test('old deep-link ranges fetch only the anchor month and cut bars at the timestamp',async t=>{
+  const {load65Range}=freshDaily();
+  const {dates,archive,hot}=rangeFixture();
+  const fetch=t.mock.method(globalThis,'fetch',async path=>({
+    ok:true,json:async()=>path.includes('/bench_65m_arch/')?archive.bench:archive.stocks
+  }));
+  const result=await load65Range(hot,['A'],archiveIndex,
+    {from:dates[0],to:dates[3],fromTs:1,anchorMonthOnly:true});
+  assert.deepEqual(fetch.mock.calls.map(call=>call.arguments[0]),[
+    './hist65_arch/2026-11.json','./bench_65m_arch/2026-11.json'
+  ]);
+  assert.equal(result.feed.ts[0],1);
+  const hotOnly=await load65Range(hot,['A'],archiveIndex,
+    {from:dates[2],to:dates[3],fromTs:hot.feed.ts.at(-1),anchorMonthOnly:true});
+  assert.deepEqual(hotOnly.feed.ts,[hot.feed.ts.at(-1)]);
+  assert.equal(fetch.mock.callCount(),2);
 });
