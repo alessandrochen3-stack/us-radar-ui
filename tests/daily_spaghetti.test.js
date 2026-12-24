@@ -65,6 +65,17 @@ test('giant groups keep both tails by final value and one optional lock',()=>{
   assert.deepEqual(extremes(lines.slice(0,24)),lines.slice(0,24));
 });
 
+test('giant groups rank the last finite viewport point through a null tail',()=>{
+  const {extremes}=require('../daily_spaghetti.js');
+  const lines=Array.from({length:33},(_,i)=>({name:String(i),
+    points:[-i,i,...Array(i%5+1).fill(null),NaN,Infinity,-Infinity]}));
+  const missing={name:'missing',points:[null,NaN,Infinity]};
+  const expected=[...lines.slice(-12).reverse(),...lines.slice(0,12).reverse()];
+  assert.deepEqual(extremes([...lines,missing]),expected);
+  assert.deepEqual(extremes([...lines,missing],'16'),[...expected,lines[16]]);
+  assert.deepEqual(extremes([...lines,missing],'32'),expected);
+});
+
 const {autoBenchmark,jumpProfile}=require('../daily_spaghetti.js');
 function logPrices(returns){
   let total=0;
@@ -320,6 +331,21 @@ test('native coverage uses group totals and dense rollups keep union members wit
   assert.deepEqual(dense65(indexFixture,[row],'B')[0].rows,[{symbol:'B'}]);
   assert.deepEqual(dense65(indexFixture,[row],'','Industrial')[0].rows,[row]);
   assert.deepEqual(dense65(indexFixture,[row],'OTHER'),[]);
+});
+
+test('65m Only puts industry groups first and preserves order within each tier',()=>{
+  const {dense65}=require('../daily_spaghetti.js');
+  const [rollup]=indexFixture.groups65;
+  const groups65=[
+    {...rollup,count:33},
+    {...rollup,name:'Semiconductors',kind:'industry',count:18},
+    {...rollup,name:'Technology (Rollup)',count:15},
+    {...rollup,name:'Software - Infrastructure',kind:'industry',count:15},
+    {...rollup,name:'Banks',kind:'industry',count:15}
+  ];
+  assert.deepEqual(dense65({...indexFixture,groups65},[]).map(g=>g.name),[
+    'Semiconductors','Software - Infrastructure','Banks','Industrial (Rollup)','Technology (Rollup)'
+  ]);
 });
 
 test('group mounts request no intraday history until Chart opens in the 65m view',async t=>{

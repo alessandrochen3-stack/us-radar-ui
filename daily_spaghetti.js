@@ -137,8 +137,9 @@ const Daily = (() => {
 
   function extremes(lines,locked){
     if(lines.length<=24)return lines;
-    const ranked=lines.filter(l=>Number.isFinite(l.points.at(-1)))
-      .sort((a,b)=>b.points.at(-1)-a.points.at(-1));
+    const ranked=lines.map(line=>({line,value:line.points.findLast(Number.isFinite)}))
+      .filter(({value})=>Number.isFinite(value))
+      .sort((a,b)=>b.value-a.value).map(({line})=>line);
     const visible=ranked.length<=24?ranked:ranked.slice(0,12).concat(ranked.slice(-12));
     const extra=lines.find(l=>l.name===locked);
     if(extra&&!visible.includes(extra))visible.push(extra);
@@ -249,7 +250,8 @@ const Daily = (() => {
       rows:group.members.filter(symbol=>Object.hasOwn(index.symbols,symbol)&&
         symbol.includes(query)&&(!theme||daily.get(symbol)?.theme===theme))
         .map(symbol=>daily.get(symbol)??{symbol})
-    })).filter(group=>group.rows.length);
+    })).filter(group=>group.rows.length)
+      .sort((a,b)=>Number(b.kind==='industry')-Number(a.kind==='industry'));
   }
 
   function fetch65(path){
@@ -612,7 +614,12 @@ const Daily = (() => {
       const next=[range.start,range.end,rth,mode,symbol,locked,...hidden].join('/');
       if(next!==key){
         const result=viewport65(bars,quotes[symbol],series.filter(row=>!hidden.has(row.name)),range,rth,mode,symbol);
-        view={...result,lines:extremes(result.lines,locked),benchmark:symbol,
+        // Keep the full time axis. Each canvas label uses its line's last plotted point.
+        const lines=extremes(result.lines,locked).map(line=>{
+          const length=line.points.findLastIndex(Number.isFinite)+1;
+          return length===line.points.length?line:{...line,points:line.points.slice(0,length)};
+        });
+        view={...result,lines,benchmark:symbol,
           history:history[symbol],unit:mode==='Raw'?'%':'σ'};
         key=next;
       }
