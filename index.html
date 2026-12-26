@@ -9,7 +9,7 @@
 <style>
 :root{color-scheme:dark;--base:#0b1016;--panel:#121a23;--line:#25303b;--muted:#99a9b9;--ink:#f3f6fb;--teal:#57dfbc;--red:#ff8b89;--amber:#f2c079;--blue:#b7c8ff;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 *{box-sizing:border-box}
-body{margin:0;color:var(--ink);background:var(--base);padding:env(safe-area-inset-top) 0 calc(32px + env(safe-area-inset-bottom))}
+body{margin:0;color:var(--ink);background:var(--base);--safe-top:var(--tg-content-safe-area-inset-top, env(safe-area-inset-top, 0px));padding:var(--safe-top) 0 calc(32px + env(safe-area-inset-bottom))}
 button,input,select{font:inherit;color:inherit}
 button,select{cursor:pointer}
 button{border:0;background:none;padding:0}
@@ -29,7 +29,7 @@ header{height:74px}
 .eyebrow,th,.group{font:600 10.5px/1.4 var(--mono);letter-spacing:1.15px;text-transform:uppercase;color:var(--muted)}
 #stamp{text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
 #stamp strong{display:block;font-weight:600}
-nav{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding-block:6px;position:sticky;top:0;background:var(--base);z-index:3}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding-block:6px;position:sticky;top:var(--safe-top);background:var(--base);z-index:3}
 nav button{line-height:1.2;display:flex;align-items:center;gap:6px;justify-content:center;min-height:40px;padding:5px 2px;color:var(--muted);font-size:12px;font-weight:590;border-radius:8px;white-space:nowrap}
 nav svg{width:15px;height:15px}
 nav button[aria-current=true]{color:var(--teal);background:#14312e;box-shadow:inset 0 0 0 1px #27534c}
@@ -102,7 +102,7 @@ tr.svr-warning{background:#302425}
 .group span{color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0}
 .toolbar{flex-wrap:wrap;margin:12px 0 15px;gap:9px}
 input[type=search],select{background:var(--panel);border:1px solid #30404e;border-radius:9px;min-width:0;height:40px;padding:0 10px;font-size:14px}
-input[type=search]{flex:1;width:118px}
+input[type=search]{font-size:16px;flex:1;width:118px}
 input::placeholder{color:var(--muted)}
 select{max-width:135px}
 label{display:flex;align-items:center;gap:6px;font-size:12px;min-height:38px;cursor:pointer}
@@ -173,8 +173,8 @@ nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.t
 .prop-plot{height:max(420px,calc(100svh - 224px));display:flex;flex-direction:column;position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair;background:#10141e}
 .prop-plot canvas{width:100%;min-height:0;flex:68 1 0;touch-action:pan-y}
 .prop-plot canvas:nth-child(2){flex:32 1 0;box-shadow:0 -1px #59677e}
-.pane-splitter{position:absolute;left:50%;transform:translate(-50%,-50%);width:76px;height:26px;cursor:row-resize;touch-action:none}
-.pane-splitter::after{content:"";position:absolute;inset:11px 18px;background:#8394af;border-radius:4px}
+.pane-splitter{position:absolute;left:50%;transform:translate(-50%,-50%);width:76px;height:44px;cursor:row-resize;touch-action:none}
+.pane-splitter::after{content:"";position:absolute;inset:20px 18px;background:#8394af;border-radius:4px}
 .daily-controls small[hidden]{display:none}
 .daily-controls select{background:#1c2332;color:#ebeff8;border:1px solid var(--line);border-radius:6px;height:30px}
 .prop-plot canvas[aria-label="Visible range"]{flex:0 0 34px;cursor:ew-resize}
@@ -185,6 +185,7 @@ nav svg{display:none}.meter>span{display:none}.meter{justify-content:flex-end}.t
 .prop-legend{overflow-x:auto;scrollbar-width:none}
 .prop-legend button{flex:none;background:#1c2332;border:1px solid #2a3244;border-radius:14px}
 .prop-legend button[aria-pressed=true]{border-color:currentColor}
+.prop-legend button.subdued{color:#c1ccdf;border-color:transparent}
 .jump-warning{margin-left:4px;padding:1px 3px;border-radius:4px;background:#563d26;color:#ffd69c;font-size:9px}
 main:has(.prop-toolbar.chart-mode){max-width:none;padding:0;background:#10141e}
 @media(max-width:800px){
@@ -209,7 +210,7 @@ main:has(.prop-toolbar.chart-mode){max-width:none;padding:0;background:#10141e}
 .daily-resolution button:disabled{opacity:.42;cursor:default}
 .daily-tools .intraday-coverage{padding:4px 7px}
 .range65-trigger{border-radius:8px;background:#1c2332;white-space:nowrap}
-.range65-calendar{box-sizing:border-box;position:fixed;inset:auto;margin:0;width:min(312px,calc(100vw - 16px));overflow:auto;padding:10px;color:var(--ink);box-shadow:0 10px 24px #0008}
+.range65-calendar{box-sizing:border-box;position:fixed;inset:auto;margin:0;width:min(350px,calc(100vw - 16px));overflow:auto;padding:10px;color:var(--ink);box-shadow:0 10px 24px #0008}
 .range65-calendar::backdrop{background:#0003}
 .range65-calendar button{font:600 12px system-ui;color:var(--ink);border-radius:6px;min-height:28px;padding:2px 6px}
 .range65-calendar button:disabled{opacity:.42;cursor:default}
@@ -225,6 +226,15 @@ main:has(.prop-toolbar.chart-mode){max-width:none;padding:0;background:#10141e}
 .overview:has(.daily-themes .chart-mode){grid-template-columns:minmax(0,1fr)}
 .overview:has(.daily-themes .chart-mode) .gate{display:none}
 main:has(.daily-tools.chart-mode){max-width:none}
+/* Reserve a full touch cell without enlarging labels or icons. */
+@media(max-width:800px),(pointer:coarse){
+  .chart-mode button,.prop-legend button,.range65-calendar button,.range65-trigger,
+  .chart-actions button,.canvas-tools :is(button,summary),.lone-controls button,
+  .daily-controls select,.chart-date-bar button{min-width:44px;min-height:44px}
+  .chart-mode .stock-views,.chart-switch,.chart-actions{flex-wrap:wrap}
+  .chart-mode .stock-views,.prop-legend,.daily-tools{padding-block:1px}
+  .canvas-tools summary{display:grid;place-items:center}
+}
 </style>
 </head>
 <body>

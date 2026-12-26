@@ -555,8 +555,25 @@ const RadarCanvas = (() => {
         change(zoom(n,range.start+f*(count()-1),f,wheelSize,minimum));
       },{passive:false});
     }
-    const observer=new ResizeObserver(()=>root.isConnected?schedule():observer.disconnect());
+    let resolution;
+    function watchResolution(){
+      if(!globalThis.matchMedia)return;
+      resolution=globalThis.matchMedia(`(resolution: ${globalThis.devicePixelRatio}dppx)`);
+      resolution.addEventListener('change',onResolution,{once:true});
+    }
+    function onResolution(){
+      if(!root.isConnected)return;
+      watchResolution();
+      schedule();
+    }
+    const observer=new ResizeObserver(()=>{
+      if(root.isConnected)return schedule();
+      observer.disconnect();
+      resolution?.removeEventListener('change',onResolution);
+    });
     observer.observe(root);
+    for(const canvas of [top,lower,rail])observer.observe(canvas);
+    watchResolution();
     schedule();
     return {select,preview(name){hover=name;schedule()},refresh:clear,resetY,
       reset(){change(preset(n,n-1,initial,minimum))},preset(size){change(preset(n,range.end,size,minimum))},

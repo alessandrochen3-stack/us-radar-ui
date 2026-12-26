@@ -401,6 +401,11 @@ const Daily = (() => {
     return stitch65(hot,archives,names,window,index?.symbols);
   }
 
+  function styleLegend(button,name,color,locked,focus){
+    const subdued=Boolean(focus&&focus!==name);
+    button.classList.toggle('subdued',subdued);
+    button.style.color=subdued?'':name===locked?'#91f5ff':color?.startsWith('#')?color:'#9daac0';
+  }
   function viewport65(bars,candles,series,{start,end},rth,mode,symbol){
     const window=bars.slice(start,end+1),quotes=candles.slice(start,end+1);
     const horizon=Math.sqrt(Math.max(1,end-start)/6);
@@ -646,8 +651,7 @@ const Daily = (() => {
         button.hidden=hidden.has(name)||!shown.has(name);
         button.title=button.textContent+(count<3?' · N<3 open-vol':'');
         button.style.order=colors.has(name)?ranks.indexOf(name):ranks.length;
-        button.style.color=name===locked?'#91f5ff':color?.startsWith('#')?color:'#9daac0';
-        button.style.opacity=focus&&focus!==name?'.5':'1';
+        styleLegend(button,name,color,locked,focus);
         button.setAttribute('aria-pressed',String(name===locked));
       }
     }
@@ -1016,8 +1020,7 @@ const Daily = (() => {
           ? line.badge+' · Jump share '+Math.round(line.jumpShare*100)+'%' : line?.badge??'';
         b.hidden=hidden.has(name)||(giant&&!colors.has(name)&&name!==locked);
         b.style.order=colors.has(name)?ranks.indexOf(name):ranks.length;
-        b.style.color=name===locked?'#91f5ff':color?.startsWith('#')?color:'#9daac0';
-        b.style.opacity=focus&&focus!==name?'.5':'1';
+        styleLegend(b,name,color,locked,focus);
         b.setAttribute('aria-pressed',String(name===locked));
       }
     }
