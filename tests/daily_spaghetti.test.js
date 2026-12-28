@@ -247,6 +247,29 @@ test('65m chart can zoom to two bars while other charts retain their default min
   assert.deepEqual(preset(90,89,2),{start:84,end:89});
 });
 
+test('65m removes the Dec 24 all-null tail from benchmark candles and spaghetti together',()=>{
+  const {compact65,viewport65}=require('../daily_spaghetti.js');
+  const dec24='2026-12-24',dec28='2026-12-28';
+  const times=['09:30','10:35','11:40','12:45','13:50','14:55','09:30','10:35'];
+  const dates=times.map((_,i)=>i<6?dec24:dec28);
+  const ts=times.map((time,i)=>Date.parse(dates[i]+'T'+time+':00-05:00')/1000);
+  const c=[100,null,102,103,null,null,106,null];
+  const quote={o:c,h:c,l:c,c};
+  const close=[10,null,12,13,null,null,16,17];
+  const {feed,series}=compact65({feed:{ts,dates,spy:quote,qqq:quote},
+    series:[{name:'A',close,open:close}]});
+  const retained=[0,1,2,3,6,7];
+  assert.deepEqual(feed.ts,retained.map(i=>ts[i]));
+  const bars=feed.ts.map(time=>({session_date:dates[ts.indexOf(time)],slot:ts.indexOf(time)%6}));
+  for(const [name,benchmark] of [['SPY',feed.spy],['QQQ',feed.qqq]]){
+    const candles=benchmark.c.map(value=>[value,value,value,value]);
+    const view=viewport65(bars,candles,series,{start:0,end:bars.length-1},false,'Raw',name);
+    assert.deepEqual(view.bars.map(bar=>bar.session_date),[dec24,dec24,dec24,dec24,dec28,dec28]);
+    assert.deepEqual(view.candles.map(bar=>bar[3]),retained.map(i=>c[i]));
+    assert.deepEqual(view.lines[0].points,retained.map(i=>close[i]===null?null:close[i]/10-1));
+  }
+});
+
 const indexFixture={
   version:1,updated_utc:'2026-12-22T22:34:59Z',hot_sessions:15,archive_months:[],
   symbols:Object.fromEntries(['A','B','C','D','E'].map((symbol,i)=>[symbol,{

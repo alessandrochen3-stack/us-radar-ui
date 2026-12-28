@@ -55,7 +55,7 @@ function viewport(feed,start,end,rth,mode) {
   return {bars,candles,lines};
 }
 
-const propPresets={'3D':18,'5D':30,'10D':60,'15D':90};
+const propPresets={'3D':3,'5D':5,'10D':10,'15D':15};
 const propMaxSessions=45;
 const propRangeLimit='Select '+propMaxSessions+' sessions or fewer.';
 const propTime=new Intl.DateTimeFormat('en-GB',{
@@ -64,7 +64,13 @@ const propTime=new Intl.DateTimeFormat('en-GB',{
 
 function hotPreset(feed,label='5D'){
   const end=feed.bars.length-1;
-  return {feed,start:Math.max(0,end+1-propPresets[label]),end};
+  const sessions=new Set();
+  let start=end;
+  for(;start>=0;start--){
+    sessions.add(feed.bars[start].session_date);
+    if(sessions.size>propPresets[label])break;
+  }
+  return {feed,start:start+1,end};
 }
 
 function hotForStitch(hot){
@@ -280,4 +286,6 @@ function plot(panel,hot,toolbar) {
   }
   engine=RadarCanvas.mount(chart,{length:feed.bars.length,model,update,header,controls,dateBar,
     history,benchmark:'QQQ'});
+  const {start,end}=hotPreset(hot);
+  engine.setRange(start,end);
 }

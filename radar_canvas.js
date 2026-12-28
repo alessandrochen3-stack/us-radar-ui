@@ -82,6 +82,13 @@ const RadarCanvas = (() => {
       out.push(Number((i*step).toPrecision(10)));
     return out;
   }
+  const candleWidth=pitch=>clamp(pitch*.72,1.5,54);
+  function candleDomain(quotes){
+    if(!quotes.length)return {lo:0,hi:1};
+    const high=Math.max(...quotes.map(b=>b[1])),low=Math.min(...quotes.map(b=>b[2]));
+    const pad=(high-low||Math.max(Math.abs(high)*.01,1))*.07;
+    return {lo:low-pad,hi:high+pad};
+  }
   function box(c,x,y,w,h,color,r=5){
     c.fillStyle=color;
     c.beginPath();
@@ -230,7 +237,7 @@ const RadarCanvas = (() => {
       lower.setAttribute('aria-label',label);
       handle.style.top=main.h+'px';
       const {ctx,w,h}=main;
-      const left=5,right=w-58;
+      const left=5,right=w-61;
       const pitch=(right-left)/bars.length,x=i=>left+(i+.5)*pitch;
       const context=unit+'/'+label;
       if(context!==yContext)manualY=null;
@@ -277,14 +284,14 @@ const RadarCanvas = (() => {
         }
         return labels;
       }
-      function drawTicks(c,labels){
+      function drawTicks(c,labels,axisRight){
         c.textAlign='right';
         for(const {text,py} of labels){
           const width=Math.min(53,c.measureText(text).width)+4;
           c.fillStyle='#10141edd';
-          c.fillRect(right-width-2,py-7,width,14);
+          c.fillRect(axisRight-width-2,py-7,width,14);
           c.fillStyle='#9daac0';
-          c.fillText(text,right-4,py,53);
+          c.fillText(text,axisRight-4,py,53);
         }
       }
       function cross(c,height){
@@ -302,7 +309,7 @@ const RadarCanvas = (() => {
       const tickLabels=grid(ctx,bottom,lo*factor,hi*factor,v=>y(v/factor),unit,lower.hidden);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(left,start-1,right-left+1,bottom-start+2);
+      ctx.rect(left,start-1,right-left,bottom-start+2);
       ctx.clip();
       ctx.lineJoin='round';
       const colors=new Map(ranked.map(l=>[l.name,l.color]));
@@ -335,7 +342,7 @@ const RadarCanvas = (() => {
         });
       }
       ctx.restore();
-      drawTicks(ctx,tickLabels);
+      drawTicks(ctx,tickLabels,right);
       ctx.font='600 11px system-ui';
       labels.forEach((l,i)=>{
         ctx.globalAlpha=focus&&l.name!==focus ? .45:1;
@@ -364,20 +371,26 @@ const RadarCanvas = (() => {
         const base=height-24;
         const valid=bar=>bar?.length>=4&&bar.slice(0,4).every(Number.isFinite);
         const quotes=candles.filter(valid);
-        const high=Math.max(...quotes.map(b=>b[1])),low=Math.min(...quotes.map(b=>b[2]));
-        const price=v=>start+(high-v)/(high-low||1)*(base-start);
+        const {lo:low,hi:high}=candleDomain(quotes);
+        const price=v=>start+(high-v)/(high-low)*(base-start);
         const snap=v=>Math.round(v*d)/d;
         const tint=bar=>bar[3]>=bar[0]?'#26a69a':'#ef5350';
         const last=quotes.at(-1);
         const priceLabels=last?grid(c,base,low,high,price,'',true,price(last[3])):[];
+        const body=candleWidth(pitch);
+        c.save();
+        c.beginPath();
+        c.rect(left,0,right-left,height);
+        c.clip();
         candles.forEach((bar,i)=>{
           if(!valid(bar))return;
-          const [o,h,l,close]=bar,body=snap(Math.max(1,Math.min(16,pitch*.76)));
+          const [o,h,l,close]=bar;
           c.fillStyle=tint(bar);
           c.fillRect(snap(x(i)-.5),snap(price(h)),1,Math.max(1,snap(price(l))-snap(price(h))));
-          c.fillRect(snap(x(i)-body/2),snap(price(Math.max(o,close))),body,Math.max(1,Math.abs(snap(price(close))-snap(price(o)))));
+          c.fillRect(x(i)-body/2,snap(price(Math.max(o,close))),body,Math.max(1,Math.abs(snap(price(close))-snap(price(o)))));
         });
-        drawTicks(c,priceLabels);
+        c.restore();
+        drawTicks(c,priceLabels,w);
         cross(c,base);
         c.font='600 11px system-ui';
         if(last)badge(c,'$'+last[3].toFixed(2),right+2,price(last[3]),53,tint(last),'#090f18');

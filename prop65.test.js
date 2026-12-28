@@ -88,14 +88,27 @@ function archiveFetches(t){
 test('cold 5D reset and all hot presets use only the PROP feed',async t=>{
   const requests=archiveFetches(t);
   assert.deepEqual(hotPreset(hot),hotPreset(hot,'5D'));
-  for(const [label,count] of Object.entries({'3D':18,'5D':30,'10D':60,'15D':90})){
+  const dates=[...new Set(hot.bars.map(bar=>bar.session_date))];
+  for(const [label,count] of Object.entries({'3D':3,'5D':5,'10D':10,'15D':15})){
     const {feed,start,end}=hotPreset(hot,label);
     assert.equal(feed,hot);
     assert.equal(end,hot.bars.length-1);
-    assert.equal(end-start+1,Math.min(count,hot.bars.length));
+    const expected=dates.slice(-count);
+    assert.deepEqual(feed.bars.slice(start,end+1),hot.bars.filter(bar=>expected.includes(bar.session_date)));
   }
   assert.equal((await loadPropRange(hot,{from:hotFirst,to:latest},daily)).feed,hot);
   assert.deepEqual(requests,[]);
+});
+
+test('PROP 3D keeps every bar on exactly three ET dates across the Dec 24 half-day',()=>{
+  const dates=['2026-12-22','2026-12-23','2026-12-24','2026-12-28'];
+  const bars=dates.flatMap(session_date=>Array.from({length:session_date===dates[2]?4:6},
+    (_,slot)=>({session_date,slot})));
+  const {start,end}=hotPreset({bars},'3D');
+  const visible=bars.slice(start,end+1);
+  assert.deepEqual([...new Set(visible.map(bar=>bar.session_date))],dates.slice(1));
+  assert.deepEqual(visible,bars.slice(6));
+  assert.equal(visible.length,16);
 });
 
 test('PROP stitches Jul/Aug QQQ and all 16 symbols with SKHY gaps and PIT factors',async t=>{

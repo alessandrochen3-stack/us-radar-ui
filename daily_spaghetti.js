@@ -401,6 +401,32 @@ const Daily = (() => {
     return stitch65(hot,archives,names,window,index?.symbols);
   }
 
+  function compact65(result){
+    const {feed,series}=result;
+    const {ts,dates,spy,qqq}=feed;
+    const hasQuote=(quote,i)=>['o','h','l','c'].some(key=>Number.isFinite(quote[key][i]));
+    // Keep interior gaps. Discard only the empty tail of each ET session.
+    let tail=true;
+    const indexes=[];
+    for(let i=ts.length-1;i>=0;i--){
+      if(dates[i]!==dates[i+1])tail=true;
+      if(tail)tail=!hasQuote(spy,i)&&!hasQuote(qqq,i)&&!series.some(row=>Number.isFinite(row.close[i]));
+      if(!tail)indexes.push(i);
+    }
+    if(indexes.length===ts.length)return result;
+    indexes.reverse();
+    const pick=values=>indexes.map(i=>values[i]);
+    const quote=row=>Object.fromEntries(['o','h','l','c'].map(key=>[key,pick(row[key])]));
+    return {
+      feed:{...feed,ts:pick(ts),dates:pick(dates),spy:quote(spy),qqq:quote(qqq)},
+      series:series.map(row=>{
+        const aligned={...row,open:pick(row.open),close:pick(row.close)};
+        for(const key of ['o1','gaps'])if(row[key])aligned[key]=pick(row[key]);
+        return aligned;
+      })
+    };
+  }
+
   function styleLegend(button,name,color,locked,focus){
     const subdued=Boolean(focus&&focus!==name);
     button.classList.toggle('subdued',subdued);
@@ -841,8 +867,8 @@ const Daily = (() => {
           if(show)return showDaily();
           return;
         }
-        hot=result;
-        intradayEngine=plot65(intraday,intradayControls,title,result,benchmark65(daily,themes),dates,themes);
+        hot=compact65(result);
+        intradayEngine=plot65(intraday,intradayControls,title,hot,benchmark65(daily,themes),dates,themes);
       }catch{
         intraday.textContent='65m history unavailable. Select 65m to retry.';
       }
@@ -856,7 +882,7 @@ const Daily = (() => {
         await loadIntraday();
         if(!current())return;
         const to=hot.feed.dates.at(-1);
-        const result=await load65Range(hot,intradayNames,index65,{from,to,fromTs:ts,anchorMonthOnly});
+        const result=compact65(await load65Range(hot,intradayNames,index65,{from,to,fromTs:ts,anchorMonthOnly}));
         if(!current())return;
         if(!result.series.length||result.feed.dates[0]!==from)throw Error('Missing 65m anchor bars');
         dates.selected=null;
@@ -882,7 +908,7 @@ const Daily = (() => {
         if(!current())return;
         const knownDates=[...(daily?.dates??[]),...hot.feed.dates];
         const dailyRange=range65(knownDates,requested);
-        const result=dailyRange?.mode==='Daily'?null:await load65Range(hot,intradayNames,index65,requested);
+        const result=dailyRange?.mode==='Daily'?null:compact65(await load65Range(hot,intradayNames,index65,requested));
         if(!current())return;
         const range=result
           ? range65(options.inspect?result.feed.dates:knownDates.concat(result.feed.dates),requested,options.inspect)
@@ -1049,6 +1075,6 @@ const Daily = (() => {
       return true;
     }};
   }
-  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,load65Range,datePicker65,archiveMonths65,archiveStart65,benchmark65,stitch65,factor65,range65,viewport65,gap65,deepLink65,mountAnchor65,monthsBack};
+  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,load65Range,datePicker65,archiveMonths65,archiveStart65,benchmark65,stitch65,compact65,factor65,range65,viewport65,gap65,deepLink65,mountAnchor65,monthsBack};
 })();
 if(typeof module!=='undefined')module.exports=Daily;

@@ -65,3 +65,71 @@ test('splitter clamps and defaults invalid storage',()=>{
   const {paneRatio}=require('../radar_canvas.js');
   assert.deepEqual([-.1,.4,.9,NaN].map(paneRatio),[.2,.4,.6,.32]);
 });
+
+function drawCandles(width,count,dpr){
+  const {readFileSync}=require('node:fs');
+  const {runInNewContext}=require('node:vm');
+  const calls=[];
+  let draw;
+  const element=()=>({
+    clientWidth:width,clientHeight:240,style:{},children:[],
+    append(...children){this.children.push(...children)},
+    insertBefore(child){this.children.push(child)},
+    setAttribute(){},addEventListener(){},
+    getContext(){
+      const log=[];
+      calls.push(log);
+      return new Proxy({},{
+        get:(ctx,key)=>ctx[key]??((...args)=>{
+          if(key==='measureText')return {width:String(args[0]).length*7};
+          log.push({key,args,ink:ctx.fillStyle});
+        })
+      });
+    }
+  });
+  const module={};
+  runInNewContext(readFileSync(require.resolve('../radar_canvas.js'),'utf8'),{
+    module,document:{createElement:element},devicePixelRatio:dpr,
+    ResizeObserver:class {observe(){}},
+    requestAnimationFrame:callback=>{draw=callback;return 1}
+  });
+  const bars=Array.from({length:count},(_,slot)=>({slot,session_date:'2026-12-24'}));
+  const candles=bars.map(()=>[105,120,100,105]);
+  module.exports.mount(element(),{length:count,initial:count,benchmark:'QQQ',history:[105],
+    model:()=>({bars,candles,lines:[],unit:'%'}),header:()=>['QQQ'],update(){}});
+  draw();
+  return calls;
+}
+
+test('stacked plots share the right boundary and price ticks sit entirely in the gutter',()=>{
+  for(const [width,dpr] of [[390,1],[440,3],[1440,1],[2560,1]]){
+    const [top,lower]=drawCandles(width,30,dpr);
+    const plot=log=>{
+      const [left,,width]=log.find(({key})=>key==='rect').args;
+      return {left,width};
+    };
+    assert.deepEqual(plot(top),plot(lower));
+    const {left,width:plotWidth}=plot(lower),right=left+plotWidth;
+    const bodies=lower.filter(({key,ink})=>key==='fillRect'&&ink==='#26a69a');
+    const ticks=lower.filter(({key,ink})=>key==='fillRect'&&ink==='#10141edd');
+    assert.ok(ticks.length>0);
+    assert.ok(bodies.every(({args:[x,,w]})=>x+w<=right));
+    assert.ok(ticks.every(({args:[x,,w]})=>x>right&&x+w<=width));
+  }
+});
+
+test('candle width follows slot pitch, quiet bars stay visible, and wick extremes have 7% padding',()=>{
+  const candleRects=log=>log.filter(({key,ink})=>key==='fillRect'&&ink==='#26a69a').map(({args})=>args);
+  const [,wide]=drawCandles(1440,30,1);
+  const [wick,body]=candleRects(wide);
+  assert.equal(wick[2],1);
+  assert.equal(body[3],1);
+  assert.ok(body[2]>16);
+  assert.ok(Math.abs(body[2]-.72*(1440-61-5)/30)<1e-10);
+  const plotTop=34,plotBottom=240-24;
+  const pad=(plotBottom-plotTop)*.07/1.14;
+  assert.ok(Math.abs(wick[1]-plotTop-pad)<=.5);
+  assert.ok(Math.abs(plotBottom-wick[1]-wick[3]-pad)<=.5);
+  const [,dense]=drawCandles(390,300,3);
+  assert.ok(candleRects(dense)[1][2]>=1.5);
+});
