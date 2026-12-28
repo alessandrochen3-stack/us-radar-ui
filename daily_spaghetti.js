@@ -463,7 +463,9 @@ const Daily = (() => {
     return month+'-'+String(Math.min(last,Number(date.slice(8)))).padStart(2,'0');
   }
 
-  function datePicker65(parent,bounds,prepare,onApply,onReset){
+  function datePicker65(parent,bounds,prepare,onApply,onReset,{
+    resetLabel='15D',maxSessions,countSessions
+  }={}){
     const trigger=document.createElement('button'),calendar=document.createElement('dialog');
     trigger.className='range65-trigger';
     trigger.setAttribute('aria-haspopup','dialog');
@@ -530,8 +532,21 @@ const Daily = (() => {
       const actions=document.createElement('div');
       actions.className='flex range65-actions';
       calendar.append(actions);
-      button(actions,'Reset (15D)',()=>{calendar.close();onReset()});
-      button(actions,'Apply',()=>{calendar.close();onApply({from,to})});
+      const notice=document.createElement('output');
+      notice.className='small';
+      notice.setAttribute('role','status');
+      notice.hidden=true;
+      actions.before(notice);
+      button(actions,'Reset ('+resetLabel+')',()=>{calendar.close();onReset()});
+      button(actions,'Apply',()=>{
+        if(maxSessions!=null&&countSessions?.({from,to})>maxSessions){
+          notice.textContent='Select '+maxSessions+' sessions or fewer.';
+          notice.hidden=false;
+          return;
+        }
+        calendar.close();
+        onApply({from,to});
+      });
       if(focusDate)grid.querySelector('[data-date="'+focusDate+'"]')?.focus({preventScroll:true});
     }
     function position(){
@@ -1034,6 +1049,6 @@ const Daily = (() => {
       return true;
     }};
   }
-  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,load65Range,archiveMonths65,archiveStart65,benchmark65,stitch65,factor65,range65,viewport65,gap65,deepLink65,mountAnchor65};
+  return {mount,points,bucket,anchor,autoBenchmark,betaMarket,extremes,jumpProfile,loneOutliers,load65Index,parse65Index,coverage65,dense65,load65,load65Range,datePicker65,archiveMonths65,archiveStart65,benchmark65,stitch65,factor65,range65,viewport65,gap65,deepLink65,mountAnchor65,monthsBack};
 })();
 if(typeof module!=='undefined')module.exports=Daily;

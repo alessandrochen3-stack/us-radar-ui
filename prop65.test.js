@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {cumulative,normalized,viewport}=require('./prop65.js');
+const {cumulative,normalized,viewport,hotPreset,loadPropRange}=require('./prop65.js');
 const bars=[{slot:5,session_date:'a'},{slot:0,session_date:'b'},{slot:1,session_date:'b',is_partial:true}];
 const row={open:[95,200,220],close:[100,220,242],beta_qqq:2,sigma_1d:Math.sqrt(6)*.01};
 const feed={bars,qqq_ohlc:bars.map(()=>[10,11,9,10]),symbols:{X:row}};
@@ -10,8 +10,8 @@ test('RTH strips gap and compounds open to close',()=>{
   near(v[0],0);near(v[1],.1);near(v[2],.21);
 });
 test('Total retains gap',()=>near(cumulative(bars,row.open,row.close,false)[2],1.42));
-test('four modes scale daily volatility once',()=>{
-  for(const [mode,expected] of Object.entries({Raw:.06,Beta:.02,Vol:6,'β+Vol':2}))
+test('three modes scale daily volatility once',()=>{
+  for(const [mode,expected] of Object.entries({Raw:.06,Vol:6,'β+Vol':2}))
     near(normalized(.06,.02,row,mode),expected);
 });
 test('viewport zeros the opening bar',()=>{
@@ -21,7 +21,7 @@ test('viewport zeros the opening bar',()=>{
 });
 test('missing quotes and factors stay missing, partial bars remain visible',()=>{
   assert.deepEqual(cumulative(bars,row.open,[100,null,242],true),[0,null,null]);
-  assert.equal(normalized(.01,null,row,'Beta'),null);
+  assert.equal(normalized(.01,null,row,'β+Vol'),null);
   assert.equal(normalized(.01,.02,{sigma_1d:0},'Vol'),null);
   const view=viewport(feed,0,2,true,'Raw');
   assert.equal(view.bars[2].is_partial,true);
@@ -34,7 +34,7 @@ const prices=history.map((_,i)=>100+i);
 const sample={bars:history,qqq_ohlc:prices.map(p=>[p,p+1,p-1,p]),
   symbols:{X:{...row,open:prices.map(p=>p/1.1),close:prices}}};
 for(const rth of [true,false]){
-  test('12..42 rebase and four modes '+(rth?'RTH':'Total'),()=>{
+  test('12..42 rebase and three modes '+(rth?'RTH':'Total'),()=>{
     let stock=1,market=1;
     for(let i=13;i<=42;i++){
       const ratio=prices[i]/prices[i-1];
@@ -42,7 +42,8 @@ for(const rth of [true,false]){
       market*=rth&&i%6===0?1:ratio;
     }
     const raw=stock-1,beta=raw-2*(market-1);
-    for(const [mode,expected] of Object.entries({Raw:raw,Beta:beta,Vol:raw*100,'β+Vol':beta*100})){
+    const scale=100/Math.sqrt(30);
+    for(const [mode,expected] of Object.entries({Raw:raw,Vol:raw*scale,'β+Vol':beta*scale})){
       const {points}=viewport(sample,12,42,rth,mode).lines[0];
       assert.equal(points.length,31);
       assert.equal(points[0],0);
@@ -66,4 +67,86 @@ test('16 coincident gutter labels fit even at edges',()=>{
     assert.ok(rows[0]>=10&&rows.at(-1)<=300);
     rows.slice(1).forEach((v,i)=>assert.ok(v-rows[i]>=14));
   }
+});
+
+const daily=require('./daily_spaghetti.js');
+const hot=require('./prop16_intraday.json');
+const index=require('./hist65/index.json');
+const hotFirst=hot.bars[0].session_date;
+const latest=hot.bars.at(-1).session_date;
+
+function archiveFetches(t){
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    const path=url.split('?')[0];
+    requests.push(path);
+    return {ok:true,json:async()=>require(path)};
+  });
+  return requests;
+}
+
+test('cold 5D reset and all hot presets use only the PROP feed',async t=>{
+  const requests=archiveFetches(t);
+  assert.deepEqual(hotPreset(hot),hotPreset(hot,'5D'));
+  for(const [label,count] of Object.entries({'3D':18,'5D':30,'10D':60,'15D':90})){
+    const {feed,start,end}=hotPreset(hot,label);
+    assert.equal(feed,hot);
+    assert.equal(end,hot.bars.length-1);
+    assert.equal(end-start+1,Math.min(count,hot.bars.length));
+  }
+  assert.equal((await loadPropRange(hot,{from:hotFirst,to:latest},daily)).feed,hot);
+  assert.deepEqual(requests,[]);
+});
+
+test('PROP stitches Jul/Aug QQQ and all 16 symbols with SKHY gaps and PIT factors',async t=>{
+  const requests=archiveFetches(t);
+  const {feed,start,end}=await loadPropRange(hot,{from:'2026-07-01',to:'2026-08-31'},daily,index);
+  assert.deepEqual(requests.sort(),['bench_65m_arch','hist65_arch'].flatMap(dir=>
+    ['2026-07','2026-08'].map(month=>'./'+dir+'/'+month+'.json')));
+  assert.deepEqual(Object.keys(feed.symbols),Object.keys(hot.symbols));
+  assert.equal(Object.keys(feed.symbols).length,16);
+  assert.deepEqual(feed.bars[start],{ts:'2026-07-01 09:30',session_date:'2026-07-01',slot:0});
+  assert.equal(feed.bars[end].session_date,'2026-08-31');
+  const qqq=require('./bench_65m_arch/2026-07.json').QQQ;
+  assert.deepEqual(feed.qqq_ohlc[start],[qqq.o[0],qqq.h[0],qqq.l[0],qqq.c[0]]);
+  const skhy=feed.symbols.SKHY;
+  assert.equal(skhy.open[start],null);
+  assert.equal(skhy.close[start],null);
+  assert.ok(skhy.factorHistory.length>0);
+  for(const mode of ['Raw','Vol','β+Vol']){
+    const {lines,candles}=viewport(feed,start,end,true,mode);
+    assert.equal(lines.find(line=>line.name==='SKHY').points[0],null);
+    assert.ok(lines.every(line=>line.points.some(Number.isFinite)));
+    if(mode!=='Raw'){
+      const points=lines.find(line=>line.name==='SKHY').points;
+      assert.equal(feed.bars[points.findIndex(Number.isFinite)].session_date,'2026-08-17');
+    }
+    assert.ok([...lines.flatMap(line=>line.points),...candles.flat()]
+      .every(value=>value===null||Number.isFinite(value)));
+  }
+});
+
+test('PROP retains hot bars, QQQ and quotes on archive overlap',async t=>{
+  const requests=archiveFetches(t);
+  const {feed}=await loadPropRange(hot,{from:'2026-12-01',to:latest},daily,index);
+  const first=feed.bars.findIndex(bar=>bar.session_date===hotFirst);
+  assert.ok(first>0);
+  assert.deepEqual(feed.bars.slice(first),hot.bars);
+  assert.deepEqual(feed.qqq_ohlc.slice(first),hot.qqq_ohlc);
+  for(const [name,row] of Object.entries(feed.symbols)){
+    assert.deepEqual(row.open.slice(first),hot.symbols[name].open);
+    assert.deepEqual(row.close.slice(first),hot.symbols[name].close);
+  }
+  assert.deepEqual(requests,['./hist65_arch/2026-12.json','./bench_65m_arch/2026-12.json']);
+});
+
+test('PROP rejects >45 sessions before fetching full history or after counting partial shards',async t=>{
+  const requests=archiveFetches(t);
+  const limit=/45 sessions or fewer/;
+  await assert.rejects(loadPropRange(hot,{from:'2026-07-01',to:latest},daily,index),limit);
+  assert.deepEqual(requests,[]);
+  await assert.rejects(loadPropRange(hot,{from:'2026-07-02',to:'2026-09-10'},daily,index),limit);
+  assert.ok(requests.length>0&&requests.length<=6);
+  const {feed}=await loadPropRange(hot,{from:'2026-07-01',to:'2026-09-02'},daily,index);
+  assert.equal(new Set(feed.bars.map(bar=>bar.session_date)).size,45);
 });
