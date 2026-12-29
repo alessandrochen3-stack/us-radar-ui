@@ -220,6 +220,33 @@ test('65m requests only group shards and caches aligned bars with source and gap
   assert.equal(requests.length,3);
 });
 
+test('65m current rankings require a close at the latest benchmark timestamp',async t=>{
+  const {load65,viewport65,extremes}=freshDaily();
+  const ts=[1798472100,1798476000,1798479900];
+  const dates=ts.map(()=>'2026-12-28');
+  const quote={o:[100,100,100],h:[100,100,100],l:[100,100,100],c:[100,100,100]};
+  const feed={ts,dates,spy:quote,qqq:quote};
+  const peers=Array.from({length:24},(_,i)=>'PEER'+(i+1));
+  const names=['OLD','MISS',...peers];
+  const responses={
+    './bench_65m.json':feed,
+    './hist65/0.json':{ts:ts.slice(0,2),tickers:{OLD:{c:[100,200]}}},
+    './hist65/1.json':{ts,tickers:Object.fromEntries(peers.map((name,i)=>[name,{c:[100,100,101+i]}]))}
+  };
+  t.mock.method(globalThis,'fetch',async path=>({ok:path in responses,json:async()=>responses[path]}));
+  const symbols=Object.fromEntries(names.map(name=>[name,{shard:peers.includes(name)?1:0}]));
+  const {series}=await load65(names,symbols);
+  const bars=dates.map((session_date,slot)=>({session_date,slot}));
+  const candles=ts.map(()=>[100,100,100,100]);
+  const {lines}=viewport65(bars,candles,series,{start:0,end:2},false,'Raw','SPY');
+  assert.deepEqual(lines.find(line=>line.name==='OLD').points,[0,1,null]);
+  for(const locked of [undefined,'OLD','MISS']){
+    const ranked=extremes(lines,locked,{requireEndpoint:true});
+    assert.deepEqual(ranked.map(line=>line.name),peers);
+    ranked.forEach((line,i)=>close(line.points.at(-1),(i+1)/100));
+  }
+});
+
 test('65m RTH and Total use the selected daily beta and one square-root horizon',()=>{
   const {viewport65}=require('../daily_spaghetti.js');
   const bars=[{slot:4,session_date:'a'},{slot:5,session_date:'a'},

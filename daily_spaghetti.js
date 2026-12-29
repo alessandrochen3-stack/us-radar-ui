@@ -135,7 +135,8 @@ const Daily = (() => {
       && new Set(window).size>1 ? qqq : spy;
   }
 
-  function extremes(lines,locked){
+  function extremes(lines,locked,{requireEndpoint=false}={}){
+    if(requireEndpoint)lines=lines.filter(line=>Number.isFinite(line.points.at(-1)));
     if(lines.length<=24)return lines;
     const ranked=lines.map(line=>({line,value:line.points.findLast(Number.isFinite)}))
       .filter(({value})=>Number.isFinite(value))
@@ -661,7 +662,7 @@ const Daily = (() => {
       if(next!==key){
         const result=viewport65(bars,quotes[symbol],series.filter(row=>!hidden.has(row.name)),range,rth,mode,symbol);
         // Keep the full time axis. Each canvas label uses its line's last plotted point.
-        const lines=extremes(result.lines,locked).map(line=>{
+        const lines=extremes(result.lines,locked,{requireEndpoint:range.end===bars.length-1}).map(line=>{
           const length=line.points.findLastIndex(Number.isFinite)+1;
           return length===line.points.length?line:{...line,points:line.points.slice(0,length)};
         });

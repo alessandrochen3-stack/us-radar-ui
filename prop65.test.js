@@ -163,3 +163,13 @@ test('PROP rejects >45 sessions before fetching full history or after counting p
   const {feed}=await loadPropRange(hot,{from:'2026-07-01',to:'2026-09-02'},daily,index);
   assert.equal(new Set(feed.bars.map(bar=>bar.session_date)).size,45);
 });
+
+test('RTH compounds across a missing close within the same session',()=>{
+  const session=[0,1,2,3].map(slot=>({slot,session_date:'2026-12-28'}));
+  for(const gap of [null,NaN]){
+    const returns=cumulative(session, [100,100,100,120], [100,gap,120,132], true);
+    assert.equal(returns[1],null);
+    near(returns[2],.20);
+    near(returns[3],.32);
+  }
+});

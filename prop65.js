@@ -2,16 +2,18 @@
 
 function cumulative(bars, opens, closes, rth) {
   let wealth = 1;
+  let previous = 0;
   return bars.map(({slot,session_date},i) => {
     const price = closes[i];
-    if (!(price > 0) || !(closes[0] > 0)) return null;
+    if (!Number.isFinite(price) || !(price > 0) || !Number.isFinite(closes[0]) || !(closes[0] > 0)) return null;
     if (!i) return 0;
     if (!rth) return price/closes[0]-1;
-    const opening = rth && slot === 0;
-    if (rth && !opening && bars[i-1].session_date !== session_date) return null;
-    const base = opening ? opens[i] : closes[i-1];
-    if (!(base > 0)) return null;
+    const opening = slot === 0;
+    if (!opening && bars[previous].session_date !== session_date) return null;
+    const base = opening ? opens[i] : closes[previous];
+    if (!Number.isFinite(base) || !(base > 0)) return null;
     wealth *= price/base;
+    previous = i;
     return wealth-1;
   });
 }
